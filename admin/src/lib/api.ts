@@ -1,4 +1,14 @@
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? 'http://127.0.0.1:7777';
+function resolveDefaultApiBase(): string {
+  if (typeof window !== 'undefined' && !import.meta.env.DEV) {
+    if (window.location.pathname.startsWith('/allparse')) {
+      return `${window.location.origin}/allparse/api`;
+    }
+  }
+  return 'http://127.0.0.1:7777';
+}
+
+export const API_BASE =
+  (import.meta.env.VITE_API_BASE as string | undefined)?.trim() || resolveDefaultApiBase();
 
 const ACTIVE_KEY_STORAGE = 'allparse.active_api_key';
 const ADMIN_TOKEN_STORAGE = 'allparse.admin_token';

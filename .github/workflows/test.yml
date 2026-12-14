@@ -20,6 +20,7 @@ jobs:
           path: ~/.cache/puppeteer
           key: puppeteer-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      - run: bun add --no-save "impit-linux-x64-gnu@$(bun -e 'console.log(require("./package.json").dependencies.impit.replace(/^[\^~]/, ""))')"
       - run: bun x --no-install puppeteer browsers install chrome
         env:
           PUPPETEER_SKIP_DOWNLOAD: "false"
