@@ -54,9 +54,9 @@ function noteUrl(input: MatchResult, url: URL): string {
 }
 
 /** 纯 HTTP 通道：三件套头直抓主文档，登录墙换连接重试 1 次（调研 §4.2） */
-async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promise<RawPayload> {
+async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx, proxy?: string): Promise<RawPayload> {
   const target = noteUrl(input, url);
-  let proxy = ctx.proxyUrl ?? (await resolveDynamicProxy('xhs', ctx.signal));
+  let activeProxy = proxy;
   let loginwall = 0;
   for (;;) {
     let res: Response;
@@ -65,7 +65,7 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promis
         redirect: 'manual',
         headers: BROWSER_HEADERS,
         signal: ctx.signal,
-        ...(proxy ? { proxy } : {}),
+        ...(activeProxy ? { proxy: activeProxy } : {}),
       } as RequestInit);
     } catch (err) {
       // 网络层失败归一成 UPSTREAM_TIMEOUT（parse.service 据此重试）；请求被取消则原样上抛
@@ -98,7 +98,7 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promis
       }
       if (!ctx.proxyUrl) {
         invalidateDynamicProxy('xhs');
-        proxy = await resolveDynamicProxy('xhs', ctx.signal);
+        activeProxy = await resolveDynamicProxy('xhs', ctx.signal);
       }
       continue;
     }
@@ -196,13 +196,16 @@ export const xhsAdapter: PlatformAdapter = {
   },
 
   async fetch(input: MatchResult, url: URL, ctx: FetchCtx): Promise<RawPayload> {
+    const hasDynamicProxy = Boolean(process.env.PROXY_XHS_API?.trim());
     // 熔断粘性：HTTP 通道连续被拒期间直接走浏览器，不再每请求先吃两连 302（半开态探针放行）
-    if (ctx.browser && shouldSkipHttp('xhs')) {
+    // 配了动态代理时不跳过 HTTP（浏览器不走动态代理）
+    if (!hasDynamicProxy && ctx.browser && shouldSkipHttp('xhs')) {
       ctx.logger.warn('xhs circuit sticky: skip http channel, go browser directly', { id: input.id });
       return fetchViaBrowser(url, ctx);
     }
+    const proxy = ctx.proxyUrl ?? (await resolveDynamicProxy('xhs', ctx.signal));
     try {
-      return await fetchViaHttp(input, url, ctx);
+      return await fetchViaHttp(input, url, ctx, proxy);
     } catch (err) {
       // 降级判定（调研 §4.2）：登录墙（头被拒）与 200 壳页（UPSTREAM_CHANGED）交浏览器验证；
       // IP 风控/token 失效降级无意义，如实上抛；无浏览器环境、信号已取消时原样上抛
@@ -211,7 +214,11 @@ export const xhsAdapter: PlatformAdapter = {
       if (!downgrade || !ctx.browser || ctx.signal.aborted) {
         throw err;
       }
-      ctx.logger.warn('xhs http channel risk signal, downgrade to browser channel', { id: input.id });
+      ctx.logger.warn('xhs http channel risk signal, downgrade to browser channel', {
+        id: input.id,
+        hasProxy: Boolean(proxy),
+        errMsg: err instanceof Error ? err.message : String(err),
+      });
       recordChannelDowngrade('xhs', 'http', 'browser');
       // 失败四分类：登录墙（UPSTREAM_ERROR，身份被拒）才算风控进熔断记账；
       // 200 壳页/结构变更（UPSTREAM_CHANGED）是改版信号，降级验证即可，不该粘住 HTTP 通道

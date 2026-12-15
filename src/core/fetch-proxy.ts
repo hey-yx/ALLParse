@@ -29,6 +29,10 @@ function getImpit(browser: BrowserImpersonate, followRedirects: boolean, proxy?:
   const key = `${browser}|${followRedirects ? '1' : '0'}|${proxy ?? ''}`;
   let client = impitPool.get(key);
   if (!client) {
+    if (impitPool.size >= 16) {
+      const oldest = impitPool.keys().next().value;
+      if (oldest !== undefined) impitPool.delete(oldest);
+    }
     client = new Impit({
       browser,
       followRedirects,
