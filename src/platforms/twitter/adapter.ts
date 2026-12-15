@@ -17,6 +17,97 @@ import { parseTweetResultJson, parseTwitter } from './parse';
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const SYNDICATION_URL = 'https://cdn.syndication.twimg.com/tweet-result';
+const FXTWITTER_URL = 'https://api.fxtwitter.com/i/status';
+
+interface FxFormat {
+  url?: string;
+  bitrate?: number;
+  container?: string;
+}
+interface FxMedia {
+  type?: string;
+  url?: string;
+  thumbnail_url?: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  formats?: FxFormat[];
+}
+interface FxTweet {
+  id?: string;
+  text?: string;
+  created_at?: string;
+  author?: { id?: string; name?: string; screen_name?: string; avatar_url?: string };
+  media?: { all?: FxMedia[] };
+}
+
+async function fetchViaFxTwitter(tweetId: string, ctx: FetchCtx): Promise<RawPayload> {
+  const res = await proxiedFetch(`${FXTWITTER_URL}/${tweetId}`, {
+    headers: { 'user-agent': UA, accept: 'application/json' },
+    signal: ctx.signal,
+    proxy: ctx.proxyUrl,
+  });
+  if (res.status === 404) {
+    await res.body?.cancel();
+    throw new AppError('CONTENT_NOT_FOUND', '推文不存在或已删除', { tweetId, status: 404 });
+  }
+  const text = await res.text();
+  if (res.status !== 200) {
+    throw new AppError('UPSTREAM_ERROR', `fxtwitter HTTP ${res.status}`, {
+      tweetId,
+      body: text.slice(0, 120),
+    });
+  }
+  let json: { code?: number; tweet?: FxTweet };
+  try {
+    json = JSON.parse(text) as { code?: number; tweet?: FxTweet };
+  } catch {
+    throw new AppError('UPSTREAM_CHANGED', 'fxtwitter 返回非 JSON', { tweetId });
+  }
+  const t = json.tweet;
+  if (!t || !t.author) {
+    throw new AppError('CONTENT_NOT_FOUND', '推文不存在或 fxtwitter 未返回数据', { tweetId });
+  }
+  const mediaDetails = (t.media?.all ?? []).map((m) => {
+    if (m.type === 'video' || m.type === 'gif') {
+      return {
+        type: m.type === 'gif' ? 'animated_gif' : 'video',
+        media_url_https: m.thumbnail_url,
+        original_info: { width: m.width, height: m.height },
+        video_info: {
+          duration_millis: m.duration !== undefined ? Math.round(m.duration * 1000) : undefined,
+          variants: (m.formats ?? []).map((f) => ({
+            content_type: f.container === 'm3u8' ? 'application/x-mpegURL' : 'video/mp4',
+            bitrate: f.bitrate,
+            url: f.url,
+          })),
+        },
+      };
+    }
+    return {
+      type: 'photo',
+      media_url_https: m.url,
+      original_info: { width: m.width, height: m.height },
+    };
+  });
+  return {
+    via: 'api',
+    channel: 'http',
+    fetchedAt: Math.floor(Date.now() / 1000),
+    body: {
+      id_str: t.id ?? tweetId,
+      text: t.text,
+      created_at: t.created_at,
+      user: {
+        id_str: t.author.id,
+        name: t.author.name,
+        screen_name: t.author.screen_name,
+        profile_image_url_https: t.author.avatar_url,
+      },
+      mediaDetails,
+    },
+  };
+}
 
 /** /<user>/status/<id>（可带 /video/1、/photo/2 后缀与 query）；id 15~20 位数字 */
 const STATUS_RE = /\/status(?:es)?\/(\d{15,20})/;
@@ -73,11 +164,21 @@ export const twitterAdapter: PlatformAdapter = {
 
   async fetch(input: MatchResult, _url: URL, ctx: FetchCtx): Promise<RawPayload> {
     const qs = new URLSearchParams({ id: input.id, token: '0' });
-    const res = await proxiedFetch(`${SYNDICATION_URL}?${qs}`, {
-      headers: { 'user-agent': UA, accept: '*/*' },
-      signal: ctx.signal,
-      proxy: ctx.proxyUrl,
-    });
+    const syndicationSignal = ctx.proxyUrl
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(4_000)]);
+    let res: Response;
+    try {
+      res = await proxiedFetch(`${SYNDICATION_URL}?${qs}`, {
+        headers: { 'user-agent': UA, accept: '*/*' },
+        signal: syndicationSignal,
+        proxy: ctx.proxyUrl,
+      });
+    } catch (err) {
+      if (ctx.signal.aborted) throw err;
+      // syndication 网络不可达或超时（如国内直连未配代理），降级 fxtwitter 公共接口
+      return fetchViaFxTwitter(input.id, ctx);
+    }
     const text = await res.text();
     if (res.status === 404) {
       // 已删除/受保护：syndication 返回 HTML 错误页
