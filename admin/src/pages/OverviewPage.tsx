@@ -217,7 +217,7 @@ export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
                             controls
                             playsInline
                             preload="metadata"
-                            referrerPolicy="no-referrer"
+                            {...({ referrerPolicy: 'no-referrer' } as Record<string, string>)}
                             onError={() => setMediaFailed(true)}
                           />
                         ) : currentAsset.type === 'image' ? (

@@ -414,7 +414,7 @@ export function TestBenchPage() {
                         controls
                         playsInline
                         preload="metadata"
-                        referrerPolicy="no-referrer"
+                        {...({ referrerPolicy: 'no-referrer' } as Record<string, string>)}
                       />
                     ) : asset.type === 'image' ? (
                       <img className="asset-preview" src={asset.url} alt={`${data.title}-${index + 1}`} referrerPolicy="no-referrer" />
