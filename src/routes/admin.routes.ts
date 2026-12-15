@@ -133,7 +133,7 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
   })
   .post('/status/probe', async ({ request }) => {
     requireAdmin(request);
-    return ok(await runStatusProbeCycle());
+    return ok(await runStatusProbeCycle(true));
   })
   .get('/settings', ({ request }) => {
     const session = requireAdmin(request);
@@ -153,6 +153,7 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
         proxyInstagram: t.Optional(t.String()),
         proxyTiktok: t.Optional(t.String()),
         proxyTwitter: t.Optional(t.String()),
+        proxyXhs: t.Optional(t.String()),
         mediaProxyEnabled: t.Optional(t.Boolean()),
         mediaProxyConcurrency: t.Optional(t.Number()),
         proxySecret: t.Optional(t.String()),

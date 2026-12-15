@@ -8,6 +8,7 @@ export interface RuntimeSettings {
   proxyInstagram?: string;
   proxyTiktok?: string;
   proxyTwitter?: string;
+  proxyXhs?: string;
   mediaProxyEnabled?: boolean;
   mediaProxyConcurrency?: number;
   proxySecret?: string;
@@ -27,6 +28,7 @@ export interface SettingsSnapshot {
     proxyInstagram: string;
     proxyTiktok: string;
     proxyTwitter: string;
+    proxyXhs: string;
     mediaProxyEnabled: boolean;
     mediaProxyConcurrency: number;
     proxySecret: string;
@@ -43,6 +45,7 @@ export interface SettingsSnapshot {
     proxyInstagram: string;
     proxyTiktok: string;
     proxyTwitter: string;
+    proxyXhs: string;
     mediaProxyEnabled: boolean;
     mediaProxyConcurrency: number;
     hasProxySecretEnv: boolean;
@@ -126,6 +129,7 @@ class SettingsStore {
       'proxyInstagram',
       'proxyTiktok',
       'proxyTwitter',
+      'proxyXhs',
       'proxySecret',
       'igGraphqlDocId',
       'douyinUifid',
@@ -172,11 +176,17 @@ class SettingsStore {
       instagram: 'proxyInstagram',
       tiktok: 'proxyTiktok',
       twitter: 'proxyTwitter',
+      xhs: 'proxyXhs',
     };
     const pKey = panelPlatformKey[platform];
     const panelPlatform = pKey ? cleanStr(this.data[pKey]) : undefined;
     const envPlatform = cleanStr(process.env[`PROXY_${platform.toUpperCase()}`]);
     if (panelPlatform || envPlatform) return panelPlatform ?? envPlatform ?? '';
+
+    // 国内平台不吃全局海外 HTTPS_PROXY，仅在显式配置 PROXY_<PLATFORM> 时走代理
+    if (platform === 'douyin' || platform === 'kuaishou' || platform === 'bilibili' || platform === 'weibo' || platform === 'xhs') {
+      return '';
+    }
 
     const panelGlobal = cleanStr(this.data.httpsProxy);
     const envGlobal = cleanStr(process.env.HTTPS_PROXY);
@@ -260,6 +270,7 @@ class SettingsStore {
     const [proxyInstagram, sInstagram] = strVal(this.data.proxyInstagram, process.env.PROXY_INSTAGRAM);
     const [proxyTiktok, sTiktok] = strVal(this.data.proxyTiktok, process.env.PROXY_TIKTOK);
     const [proxyTwitter, sTwitter] = strVal(this.data.proxyTwitter, process.env.PROXY_TWITTER);
+    const [proxyXhs, sXhs] = strVal(this.data.proxyXhs, process.env.PROXY_XHS);
     const [proxySecret, sProxySecret] = strVal(this.data.proxySecret, process.env.PROXY_SECRET);
     const [igGraphqlDocId, sIgDoc] = strVal(this.data.igGraphqlDocId, process.env.IG_GRAPHQL_DOC_ID);
     const [douyinUifid, sUifid] = strVal(this.data.douyinUifid, process.env.DOUYIN_UIFID);
@@ -280,6 +291,7 @@ class SettingsStore {
         proxyInstagram,
         proxyTiktok,
         proxyTwitter,
+        proxyXhs,
         mediaProxyEnabled,
         mediaProxyConcurrency,
         proxySecret,
@@ -295,6 +307,7 @@ class SettingsStore {
         proxyInstagram: sInstagram,
         proxyTiktok: sTiktok,
         proxyTwitter: sTwitter,
+        proxyXhs: sXhs,
         mediaProxyEnabled: sMediaEnabled,
         mediaProxyConcurrency: sConcurrency,
         proxySecret: sProxySecret,
@@ -310,6 +323,7 @@ class SettingsStore {
         proxyInstagram: cleanStr(process.env.PROXY_INSTAGRAM) ?? '',
         proxyTiktok: cleanStr(process.env.PROXY_TIKTOK) ?? '',
         proxyTwitter: cleanStr(process.env.PROXY_TWITTER) ?? '',
+        proxyXhs: cleanStr(process.env.PROXY_XHS) ?? '',
         mediaProxyEnabled: envMediaEnabled ?? true,
         mediaProxyConcurrency: envConcurrency ?? 2,
         hasProxySecretEnv: Boolean(cleanStr(process.env.PROXY_SECRET)),
@@ -345,6 +359,7 @@ export function maskSettingsForPreview(snapshot: SettingsSnapshot): SettingsSnap
       proxyInstagram: maskProxyUrlList(snapshot.settings.proxyInstagram),
       proxyTiktok: maskProxyUrlList(snapshot.settings.proxyTiktok),
       proxyTwitter: maskProxyUrlList(snapshot.settings.proxyTwitter),
+      proxyXhs: maskProxyUrlList(snapshot.settings.proxyXhs),
       proxySecret: maskSecret(snapshot.settings.proxySecret),
       douyinUifid: maskSecret(snapshot.settings.douyinUifid),
       douyinTtwid: maskSecret(snapshot.settings.douyinTtwid),

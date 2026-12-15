@@ -63,7 +63,8 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promis
         redirect: 'manual',
         headers: BROWSER_HEADERS,
         signal: ctx.signal,
-      });
+        ...(ctx.proxyUrl ? { proxy: ctx.proxyUrl } : {}),
+      } as RequestInit);
     } catch (err) {
       // 网络层失败归一成 UPSTREAM_TIMEOUT（parse.service 据此重试）；请求被取消则原样上抛
       if (ctx.signal.aborted) throw err;

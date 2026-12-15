@@ -1,4 +1,10 @@
 import { isApiKeyRequired } from '@/services/api-keys';
+import { parseUrl } from '@/services/parse.service';
+import { resolveProxy } from '@/infra/proxy';
+import { browserGateway } from '@/infra/browser';
+import { logger } from '@/infra/logger';
+import { settingsStore } from '@/infra/settings';
+import type { FetchCtx, Platform } from '@/types/platform';
 
 export interface ConditionResult {
   expr: string;
@@ -42,6 +48,26 @@ interface ProbeSpec {
 }
 
 const MAX_HISTORY = 30;
+const CHANNEL_PROBE_INTERVAL_MS = 30 * 60_000;
+
+interface ChannelProbeSpec {
+  id: string;
+  platform: Platform;
+  name: string;
+  url: string;
+}
+
+const CHANNEL_PROBES: ChannelProbeSpec[] = [
+  { id: 'channel-douyin', platform: 'douyin', name: '抖音解析', url: 'https://v.douyin.com/SeoWYtTH2fU/' },
+  { id: 'channel-kuaishou', platform: 'kuaishou', name: '快手解析', url: 'https://www.kuaishou.com/f/X-1XTGgzHPk1Y1jU' },
+  { id: 'channel-bilibili', platform: 'bilibili', name: 'B站解析', url: 'https://www.bilibili.com/video/BV1CSnF6hEom/' },
+  { id: 'channel-weibo', platform: 'weibo', name: '微博解析', url: 'https://m.weibo.cn/status/5339931342014513' },
+  { id: 'channel-xhs', platform: 'xhs', name: '小红书解析', url: 'https://xhslink.com/o/2zZQozSNgqF' },
+  { id: 'channel-twitter', platform: 'twitter', name: 'X/Twitter 解析', url: 'https://x.com/JeffLadish/status/2104732943457599638' },
+  { id: 'channel-youtube', platform: 'youtube', name: 'YouTube 解析', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+  { id: 'channel-tiktok', platform: 'tiktok', name: 'TikTok 解析', url: 'https://www.tiktok.com/@nasa/video/7665075736742530317' },
+  { id: 'channel-instagram', platform: 'instagram', name: 'Instagram 解析', url: 'https://www.instagram.com/reel/DblqHvPxEb_/' },
+];
 
 const SPECS: ProbeSpec[] = [
   {
@@ -197,7 +223,53 @@ export function bindStatusRunner(runner: RequestRunner): void {
   }
 }
 
-export async function runStatusProbeCycle(): Promise<StatusEndpointView[]> {
+async function probeChannel(spec: ChannelProbeSpec): Promise<void> {
+  const started = performance.now();
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new DOMException('probe timeout', 'TimeoutError')), 15_000);
+  let status = 200;
+  let ok = false;
+  let conditions: ConditionResult[];
+  try {
+    const probeLog = logger.child({ probe: spec.id });
+    const fetchLogger: FetchCtx['logger'] = {
+      info: (msg, data) => probeLog.info(data ?? {}, msg),
+      warn: (msg, data) => probeLog.warn(data ?? {}, msg),
+      error: (msg, data) => probeLog.error(data ?? {}, msg),
+    };
+    const out = await parseUrl(spec.url, {
+      signal: ac.signal,
+      channel: 'http',
+      logger: fetchLogger,
+      browser: settingsStore.isBrowserFallbackEnabled() ? browserGateway : undefined,
+      proxyUrl: resolveProxy(spec.platform),
+      instagramDocId: settingsStore.getInstagramDocId(),
+      douyinUifid: settingsStore.getDouyinUifid(),
+      douyinTtwid: settingsStore.getDouyinTtwid(),
+    });
+    const assetCount = out.result.assets.length;
+    ok = assetCount > 0;
+    conditions = [
+      { expr: `解析成功（via=${out.result.via}）`, passed: true },
+      { expr: `资源数 > 0（当前 ${assetCount}）`, passed: assetCount > 0 },
+    ];
+  } catch (err) {
+    status = 502;
+    const msg = err instanceof Error ? err.message : String(err);
+    conditions = [{ expr: `解析失败: ${msg.slice(0, 90)}`, passed: false }];
+  } finally {
+    clearTimeout(timer);
+  }
+  const ms = Math.max(1, Math.round(performance.now() - started));
+  const list = histories.get(spec.id) ?? [];
+  list.push({ at: Date.now(), ok, status, ms, conditions });
+  if (list.length > MAX_HISTORY) {
+    list.splice(0, list.length - MAX_HISTORY);
+  }
+  histories.set(spec.id, list);
+}
+
+export async function runStatusProbeCycle(forceChannels = false): Promise<StatusEndpointView[]> {
   if (!registeredRunner) return getStatusSnapshot();
   for (const spec of SPECS) {
     if (spec.id === 'parse-auth' && !isApiKeyRequired()) {
@@ -236,11 +308,24 @@ export async function runStatusProbeCycle(): Promise<StatusEndpointView[]> {
     }
     histories.set(spec.id, list);
   }
+
+  if (process.env.NODE_ENV !== 'test') {
+    const now = Date.now();
+    const due = CHANNEL_PROBES.filter((spec) => {
+      if (forceChannels) return true;
+      const last = histories.get(spec.id)?.at(-1);
+      return !last || now - last.at >= CHANNEL_PROBE_INTERVAL_MS;
+    });
+    if (due.length > 0) {
+      await Promise.all(due.map((spec) => probeChannel(spec)));
+    }
+  }
+
   return getStatusSnapshot();
 }
 
 export function getStatusSnapshot(): StatusEndpointView[] {
-  return SPECS.map((spec) => {
+  const coreViews: StatusEndpointView[] = SPECS.map((spec) => {
     const history = histories.get(spec.id) ?? [];
     const latest = history[history.length - 1];
     const okCount = history.filter((item) => item.ok).length;
@@ -264,6 +349,35 @@ export function getStatusSnapshot(): StatusEndpointView[] {
       history,
     };
   });
+
+  if (process.env.NODE_ENV === 'test') return coreViews;
+
+  const channelViews: StatusEndpointView[] = CHANNEL_PROBES.map((spec) => {
+    const history = histories.get(spec.id) ?? [];
+    const latest = history[history.length - 1];
+    const okCount = history.filter((item) => item.ok).length;
+    const avgMs =
+      history.length > 0 ? Math.round(history.reduce((sum, item) => sum + item.ms, 0) / history.length) : 0;
+
+    return {
+      id: spec.id,
+      name: spec.name,
+      group: '渠道实测',
+      method: 'POST',
+      path: '/parse',
+      intervalSec: CHANNEL_PROBE_INTERVAL_MS / 1000,
+      healthy: latest ? latest.ok : true,
+      uptimePct: history.length > 0 ? Math.round((okCount / history.length) * 1000) / 10 : 100,
+      avgMs,
+      lastMs: latest?.ms ?? 0,
+      lastStatus: latest?.status ?? 0,
+      lastCheckedAt: latest?.at ?? null,
+      lastConditions: latest?.conditions ?? [],
+      history,
+    };
+  });
+
+  return [...coreViews, ...channelViews];
 }
 
 export function resetStatusMonitorForTests(): void {

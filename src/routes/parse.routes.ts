@@ -61,9 +61,9 @@ function publicBaseUrl(request: Request): string {
 }
 
 /** 分享口令常是「文案 + 链接 + 杂项」，取第一个 http(s) 链接并剥掉尾部标点 */
-function extractUrl(text: string): string {
-  const m = text.match(/https?:\/\/[^\s\u4e00-\u9fff<>"'，。！？、）)】]+/i);
-  return m ? m[0].replace(/[.,;:!?]+$/, '') : text.trim();
+export function extractUrl(text: string): string {
+  const m = text.match(/https?:\/\/[^\s\u4e00-\u9fff<>"'，。！？、）)】」』》〉〕]+/i);
+  return m ? m[0].replace(/[.,;:!?)\]]+$/, '') : text.trim();
 }
 
 async function handleParse(
