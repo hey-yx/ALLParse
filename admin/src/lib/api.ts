@@ -294,10 +294,21 @@ export interface AdminMe {
   previewEnvEnabled?: boolean;
 }
 
+export interface AdminCaptcha {
+  captchaToken: string;
+  image: string;
+  expiresAt: number;
+}
+
+export async function fetchAdminCaptcha(): Promise<AdminCaptcha> {
+  return fetchJson<AdminCaptcha>('/admin/captcha');
+}
+
 export async function loginAdmin(input: {
   username: string;
   password: string;
-  altchaPayload: string;
+  captchaToken: string;
+  captchaCode: string;
 }): Promise<AdminMe & { token: string }> {
   const data = await fetchJson<AdminMe & { token: string }>('/admin/login', {
     method: 'POST',

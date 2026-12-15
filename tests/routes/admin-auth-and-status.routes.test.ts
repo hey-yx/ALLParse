@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { solveChallenge, type Challenge } from 'altcha-lib';
-import { deriveKey } from 'altcha-lib/algorithms/sha';
 import { createApp } from '@/bootstrap/app';
 import { resetAdminAuthForTests } from '@/services/admin-auth';
 import { resetStatusMonitorForTests } from '@/infra/status-monitor';
@@ -38,16 +36,25 @@ afterEach(() => {
   else process.env.APP_VERSION = prevAppVersion;
 });
 
-async function solveAltchaFromApi(): Promise<string> {
-  const res = await app.handle(new Request('http://localhost/admin/altcha'));
+async function fetchCaptchaFromApi(): Promise<{ captchaToken: string; captchaCode: string }> {
+  const res = await app.handle(new Request('http://localhost/admin/captcha'));
   expect(res.status).toBe(200);
-  const challenge = (await res.json()) as Challenge;
-  const solution = await solveChallenge({ challenge, deriveKey });
-  expect(solution).not.toBeNull();
-  return Buffer.from(JSON.stringify({ challenge, solution })).toString('base64');
+  const body = (await res.json()) as {
+    success: boolean;
+    data: { captchaToken: string; image: string; expiresAt: number };
+  };
+  expect(body.success).toBe(true);
+  expect(body.data.image.startsWith('data:image/svg+xml;base64,')).toBe(true);
+  const svg = Buffer.from(body.data.image.replace('data:image/svg+xml;base64,', ''), 'base64').toString('utf8');
+  const chars = [...svg.matchAll(/<text[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]);
+  expect(chars.length).toBe(4);
+  return {
+    captchaToken: body.data.captchaToken,
+    captchaCode: chars.join(''),
+  };
 }
 
-describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () => {
+describe('管理台图形验证码认证、安全头与 Gatus 状态拨测', () => {
   test('未登录访问管理端接口一律返回 401，且响应带安全头', async () => {
     for (const path of ['/admin/me', '/admin/keys', '/admin/tasks', '/admin/metrics', '/admin/status']) {
       const res = await app.handle(new Request(`http://localhost${path}`));
@@ -58,8 +65,8 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
     }
   });
 
-  test('ALTCHA 交互认证 + 账号密码登录 → 防重放 → 跑通全套 Gatus 状态拨测 → 退出登录失效', async () => {
-    // 1. 伪造 ALTCHA 载荷被拒
+  test('图形验证码 + 账号密码登录 → 防重放 → 跑通全套 Gatus 状态拨测 → 退出登录失效', async () => {
+    // 1. 伪造图形验证码被拒
     const badRes = await app.handle(
       new Request('http://localhost/admin/login', {
         method: 'POST',
@@ -67,14 +74,15 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
         body: JSON.stringify({
           username: 'admin',
           password: 'allparse-admin',
-          altchaPayload: 'invalid-payload',
+          captchaToken: 'invalid-token',
+          captchaCode: 'ABCD',
         }),
       }),
     );
     expect(badRes.status).toBe(400);
 
-    // 2. 获取并求解真实 ALTCHA 挑战后登录成功
-    const payload = await solveAltchaFromApi();
+    // 2. 获取并输入真实图形验证码后登录成功（不区分大小写）
+    const captcha = await fetchCaptchaFromApi();
     const loginRes = await app.handle(
       new Request('http://localhost/admin/login', {
         method: 'POST',
@@ -82,7 +90,8 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
         body: JSON.stringify({
           username: 'admin',
           password: 'allparse-admin',
-          altchaPayload: payload,
+          captchaToken: captcha.captchaToken,
+          captchaCode: captcha.captchaCode.toLowerCase(),
         }),
       }),
     );
@@ -90,7 +99,7 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
     const loginBody = (await loginRes.json()) as { data: { token: string; username: string } };
     expect(loginBody.data.username).toBe('admin');
 
-    // 3. 同一 ALTCHA 载荷重放被拒
+    // 3. 同一图形验证码载荷重放被拒
     const replayRes = await app.handle(
       new Request('http://localhost/admin/login', {
         method: 'POST',
@@ -98,7 +107,8 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
         body: JSON.stringify({
           username: 'admin',
           password: 'allparse-admin',
-          altchaPayload: payload,
+          captchaToken: captcha.captchaToken,
+          captchaCode: captcha.captchaCode,
         }),
       }),
     );
@@ -136,7 +146,7 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
 
   test('关闭 REQUIRE_API_KEY 时，parse-auth 状态探针仍健康通过', async () => {
     process.env.REQUIRE_API_KEY = 'false';
-    const payload = await solveAltchaFromApi();
+    const captcha = await fetchCaptchaFromApi();
     const loginRes = await app.handle(
       new Request('http://localhost/admin/login', {
         method: 'POST',
@@ -144,7 +154,8 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
         body: JSON.stringify({
           username: 'admin',
           password: 'allparse-admin',
-          altchaPayload: payload,
+          captchaToken: captcha.captchaToken,
+          captchaCode: captcha.captchaCode,
         }),
       }),
     );
@@ -172,7 +183,7 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
       proxySecret: 'top-secret-proxy-key',
     });
 
-    const payload = await solveAltchaFromApi();
+    const captcha = await fetchCaptchaFromApi();
     const loginRes = await app.handle(
       new Request('http://localhost/admin/login', {
         method: 'POST',
@@ -180,7 +191,8 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
         body: JSON.stringify({
           username: 'admin',
           password: 'allparse-admin',
-          altchaPayload: payload,
+          captchaToken: captcha.captchaToken,
+          captchaCode: captcha.captchaCode,
         }),
       }),
     );

@@ -1,9 +1,10 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createChallenge, verifySolution, type Challenge, type Solution } from 'altcha-lib';
-import { deriveKey } from 'altcha-lib/algorithms/sha';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { AppError } from '@/core/errors';
 
 const CHALLENGE_TTL_SEC = 300;
+const CAPTCHA_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const CAPTCHA_INK_PALETTE = ['#1e293b', '#1d4ed8', '#0f766e', '#4338ca', '#334155'] as const;
+const CAPTCHA_LINE_PALETTE = ['#94a3b8', '#60a5fa', '#818cf8', '#5eead4'] as const;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 const usedNonces = new Map<string, number>();
@@ -67,55 +68,113 @@ function cleanupExpired(): void {
   }
 }
 
-export async function createAltchaChallenge(): Promise<Challenge> {
-  cleanupExpired();
-  return createChallenge({
-    algorithm: 'SHA-256',
-    cost: 4000,
-    deriveKey,
-    hmacSignatureSecret: sessionSecret(),
-    expiresAt: Math.floor(Date.now() / 1000) + CHALLENGE_TTL_SEC,
-  });
+export interface CaptchaChallenge {
+  captchaToken: string;
+  image: string;
+  expiresAt: number;
 }
 
-async function verifyAltcha(rawPayload: string): Promise<void> {
-  let decoded: { challenge?: Challenge; solution?: Solution };
+function renderCaptchaSvg(code: string): string {
+  const width = 132;
+  const height = 42;
+
+  const lines = Array.from({ length: 4 }, () => {
+    const x1 = randomInt(0, 28);
+    const y1 = randomInt(6, height - 6);
+    const cx1 = randomInt(32, 66);
+    const cy1 = randomInt(2, height - 2);
+    const cx2 = randomInt(66, 100);
+    const cy2 = randomInt(2, height - 2);
+    const x2 = randomInt(width - 28, width);
+    const y2 = randomInt(6, height - 6);
+    const color = CAPTCHA_LINE_PALETTE[randomInt(0, CAPTCHA_LINE_PALETTE.length)];
+    return `<path d="M${x1} ${y1} C${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="1.3" opacity="0.45"/>`;
+  }).join('');
+
+  const dots = Array.from({ length: 14 }, () => {
+    const cx = randomInt(6, width - 6);
+    const cy = randomInt(4, height - 4);
+    const r = (randomInt(8, 16) / 10).toFixed(1);
+    const color = CAPTCHA_LINE_PALETTE[randomInt(0, CAPTCHA_LINE_PALETTE.length)];
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" opacity="0.38"/>`;
+  }).join('');
+
+  const chars = [...code]
+    .map((ch, idx) => {
+      const x = 20 + idx * 27 + randomInt(-2, 3);
+      const y = 29 + randomInt(-3, 4);
+      const deg = randomInt(-15, 16);
+      const color = CAPTCHA_INK_PALETTE[randomInt(0, CAPTCHA_INK_PALETTE.length)];
+      return `<text x="${x}" y="${y}" fill="${color}" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="700" text-anchor="middle" transform="rotate(${deg} ${x} ${y})">${ch}</text>`;
+    })
+    .join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="图形验证码"><rect width="${width}" height="${height}" fill="#f1f5f9"/>${lines}${dots}${chars}</svg>`;
+}
+
+export function createCaptchaChallenge(): CaptchaChallenge {
+  cleanupExpired();
+  const id = randomBytes(16).toString('hex');
+  const code = Array.from({ length: 4 }, () => CAPTCHA_ALPHABET[randomInt(0, CAPTCHA_ALPHABET.length)]).join('');
+  const expiresAt = Math.floor(Date.now() / 1000) + CHALLENGE_TTL_SEC;
+  const answerHash = createHmac('sha256', sessionSecret()).update(`${id}:${code}`).digest('hex');
+  const payload = Buffer.from(JSON.stringify({ id, answerHash, exp: expiresAt })).toString('base64url');
+  const sig = createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
+  const svg = renderCaptchaSvg(code);
+
+  return {
+    captchaToken: `${payload}.${sig}`,
+    image: `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`,
+    expiresAt,
+  };
+}
+
+function verifyCaptcha(captchaToken: string, captchaCode: string): void {
+  const parts = captchaToken.trim().split('.');
+  const payload = parts[0];
+  const sig = parts[1];
+  if (parts.length !== 2 || !payload || !sig) {
+    throw new AppError('INVALID_URL', '图形验证码无效，请刷新后重试');
+  }
+  const expectedSig = createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
+  if (!safeEqualText(sig, expectedSig)) {
+    throw new AppError('INVALID_URL', '图形验证码签名无效，请刷新后重试');
+  }
+
+  let parsed: { id?: string; answerHash?: string; exp?: number };
   try {
-    const jsonText = rawPayload.trim().startsWith('{')
-      ? rawPayload
-      : Buffer.from(rawPayload.trim(), 'base64').toString('utf8');
-    decoded = JSON.parse(jsonText) as { challenge?: Challenge; solution?: Solution };
+    parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      id?: string;
+      answerHash?: string;
+      exp?: number;
+    };
   } catch {
-    throw new AppError('INVALID_URL', '人机验证载荷格式无效，请重新验证');
+    throw new AppError('INVALID_URL', '图形验证码载荷无效，请刷新后重试');
   }
 
-  if (!decoded.challenge?.parameters?.nonce || !decoded.solution) {
-    throw new AppError('INVALID_URL', '请先完成人机交互验证');
+  if (!parsed.id || !parsed.answerHash || typeof parsed.exp !== 'number') {
+    throw new AppError('INVALID_URL', '图形验证码数据不完整，请刷新后重试');
   }
 
-  const nonce = decoded.challenge.parameters.nonce;
-  if (usedNonces.has(nonce)) {
-    throw new AppError('INVALID_URL', '人机验证已使用，请重新点击验证');
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (parsed.exp <= nowSec) {
+    throw new AppError('INVALID_URL', '图形验证码已过期，请刷新后重试');
   }
 
-  const result = await verifySolution({
-    challenge: decoded.challenge,
-    solution: decoded.solution,
-    hmacSignatureSecret: sessionSecret(),
-    deriveKey,
-  });
-
-  if (result.expired) {
-    throw new AppError('INVALID_URL', '人机验证已过期，请重新验证');
+  if (usedNonces.has(parsed.id)) {
+    throw new AppError('INVALID_URL', '图形验证码已使用，请刷新后重试');
   }
-  if (!result.verified) {
-    throw new AppError('INVALID_URL', '人机验证未通过，请重试');
+  usedNonces.set(parsed.id, parsed.exp);
+
+  const normalized = captchaCode.trim().toUpperCase();
+  if (!normalized) {
+    throw new AppError('INVALID_URL', '请输入图形验证码');
   }
 
-  usedNonces.set(
-    nonce,
-    decoded.challenge.parameters.expiresAt ?? Math.floor(Date.now() / 1000) + CHALLENGE_TTL_SEC,
-  );
+  const actualHash = createHmac('sha256', sessionSecret()).update(`${parsed.id}:${normalized}`).digest('hex');
+  if (!safeEqualText(actualHash, parsed.answerHash)) {
+    throw new AppError('INVALID_URL', '图形验证码错误，请重新输入');
+  }
 }
 
 function checkAndRecordLoginRate(ip: string, failed: boolean): void {
@@ -156,7 +215,7 @@ function signSession(username: string, mode: AdminSessionMode): {
 }
 
 export async function loginAdmin(
-  input: { username: string; password: string; altchaPayload: string },
+  input: { username: string; password: string; captchaToken: string; captchaCode: string },
   ip: string,
 ): Promise<{
   token: string;
@@ -170,7 +229,7 @@ export async function loginAdmin(
   checkAndRecordLoginRate(ip, false);
 
   try {
-    await verifyAltcha(input.altchaPayload);
+    verifyCaptcha(input.captchaToken, input.captchaCode);
   } catch (err) {
     checkAndRecordLoginRate(ip, true);
     throw err;

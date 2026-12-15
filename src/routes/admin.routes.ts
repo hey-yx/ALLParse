@@ -2,7 +2,7 @@ import { Elysia, t } from 'elysia';
 import { AppError } from '@/core/errors';
 import { ok } from '@/core/envelope';
 import {
-  createAltchaChallenge,
+  createCaptchaChallenge,
   extractAdminToken,
   isAdminAuthRequired,
   isPreviewModeEnabled,
@@ -43,7 +43,7 @@ function requireFullAdmin(request: Request): AdminSession {
 }
 
 export const adminRoutes = new Elysia({ prefix: '/admin' })
-  .get('/altcha', () => createAltchaChallenge())
+  .get('/captcha', () => ok(createCaptchaChallenge()))
   .post(
     '/login',
     async ({ body, request, server }) => {
@@ -54,7 +54,8 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
       body: t.Object({
         username: t.String({ minLength: 1 }),
         password: t.String({ minLength: 1 }),
-        altchaPayload: t.String({ minLength: 1 }),
+        captchaToken: t.String({ minLength: 1 }),
+        captchaCode: t.String({ minLength: 1 }),
       }),
     },
   )
