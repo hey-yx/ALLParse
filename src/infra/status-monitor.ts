@@ -50,7 +50,7 @@ interface ProbeSpec {
 }
 
 const MAX_HISTORY = 30;
-const CHANNEL_PROBE_INTERVAL_MS = 6 * 60 * 60_000;
+const CHANNEL_PROBE_INTERVAL_MS = 60 * 60_000;
 const PROD_CORE_IDS = new Set(['health', 'media-guard']);
 
 function statusHistoryFile(): string | null {
