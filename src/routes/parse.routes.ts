@@ -60,14 +60,21 @@ function publicBaseUrl(request: Request): string {
   return `${proto}://${host}${prefix}`;
 }
 
+/** 分享口令常是「文案 + 链接 + 杂项」，取第一个 http(s) 链接并剥掉尾部标点 */
+function extractUrl(text: string): string {
+  const m = text.match(/https?:\/\/[^\s\u4e00-\u9fff<>"'，。！？、）)】]+/i);
+  return m ? m[0].replace(/[.,;:!?]+$/, '') : text.trim();
+}
+
 async function handleParse(
-  rawUrl: string,
+  rawInput: string,
   request: Request,
   server?: { requestIP(request: Request): unknown } | null,
 ): Promise<{ success: boolean; data: unknown; cached?: boolean }> {
   if (isApiKeyRequired()) {
     apiKeyStore.verifyAndTouch(extractApiKey(request), 'parse:read');
   }
+  const rawUrl = extractUrl(rawInput);
   const ctx = httpCtx(request, guessPlatform(rawUrl));
   const ip = clientIp(request.headers, request, server);
   if (!ipRateLimiter.take(ip)) {
