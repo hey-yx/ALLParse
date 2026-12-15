@@ -61,12 +61,18 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx, proxy?:
   for (;;) {
     let res: Response;
     try {
-      res = await client(target, {
-        redirect: 'manual',
-        headers: BROWSER_HEADERS,
-        signal: ctx.signal,
-        ...(activeProxy ? { proxy: activeProxy } : {}),
-      } as RequestInit);
+      res = activeProxy
+        ? await proxiedFetch(target, {
+            redirect: 'manual',
+            headers: BROWSER_HEADERS,
+            signal: ctx.signal,
+            proxy: activeProxy,
+          })
+        : await client(target, {
+            redirect: 'manual',
+            headers: BROWSER_HEADERS,
+            signal: ctx.signal,
+          });
     } catch (err) {
       // 网络层失败归一成 UPSTREAM_TIMEOUT（parse.service 据此重试）；请求被取消则原样上抛
       if (ctx.signal.aborted) throw err;
