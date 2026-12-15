@@ -2,6 +2,7 @@ import { AppError } from '@/core/errors';
 import { proxiedFetch } from '@/core/fetch-proxy';
 import { recordChannelDowngrade } from '@/infra/metrics';
 import { recordHttpRiskControl, shouldSkipHttp } from '@/infra/channel-policy';
+import { invalidateDynamicProxy, resolveDynamicProxy } from '@/infra/proxy';
 import type { FetchCtx, MatchResult, PlatformAdapter, RawPayload } from '@/types/platform';
 import { noteDataVerdict, parseNote } from './parse';
 
@@ -55,6 +56,7 @@ function noteUrl(input: MatchResult, url: URL): string {
 /** 纯 HTTP 通道：三件套头直抓主文档，登录墙换连接重试 1 次（调研 §4.2） */
 async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promise<RawPayload> {
   const target = noteUrl(input, url);
+  let proxy = ctx.proxyUrl ?? (await resolveDynamicProxy('xhs', ctx.signal));
   let loginwall = 0;
   for (;;) {
     let res: Response;
@@ -63,7 +65,7 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promis
         redirect: 'manual',
         headers: BROWSER_HEADERS,
         signal: ctx.signal,
-        ...(ctx.proxyUrl ? { proxy: ctx.proxyUrl } : {}),
+        ...(proxy ? { proxy } : {}),
       } as RequestInit);
     } catch (err) {
       // 网络层失败归一成 UPSTREAM_TIMEOUT（parse.service 据此重试）；请求被取消则原样上抛
@@ -93,6 +95,10 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx): Promis
           status: res.status,
           location: loc.slice(0, 120),
         });
+      }
+      if (!ctx.proxyUrl) {
+        invalidateDynamicProxy('xhs');
+        proxy = await resolveDynamicProxy('xhs', ctx.signal);
       }
       continue;
     }

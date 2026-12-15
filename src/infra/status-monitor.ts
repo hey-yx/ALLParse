@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { isApiKeyRequired } from '@/services/api-keys';
 import { parseUrl } from '@/services/parse.service';
 import { resolveProxy } from '@/infra/proxy';
@@ -48,7 +50,12 @@ interface ProbeSpec {
 }
 
 const MAX_HISTORY = 30;
-const CHANNEL_PROBE_INTERVAL_MS = 30 * 60_000;
+const CHANNEL_PROBE_INTERVAL_MS = 6 * 60 * 60_000;
+
+function statusHistoryFile(): string | null {
+  if (process.env.NODE_ENV === 'test') return null;
+  return resolve(process.cwd(), 'data/status-history.json');
+}
 
 interface ChannelProbeSpec {
   id: string;
@@ -210,6 +217,35 @@ const SPECS: ProbeSpec[] = [
 type RequestRunner = (req: Request) => Promise<Response>;
 
 const histories = new Map<string, ProbeSample[]>();
+let historyLoaded = false;
+
+function ensureHistoryLoaded(): void {
+  if (historyLoaded) return;
+  historyLoaded = true;
+  const file = statusHistoryFile();
+  if (!file || !existsSync(file)) return;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, ProbeSample[]>;
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        if (Array.isArray(v)) histories.set(k, v.slice(-MAX_HISTORY));
+      }
+    }
+  } catch {
+    // ignore corrupt file
+  }
+}
+
+function persistHistory(): void {
+  const file = statusHistoryFile();
+  if (!file) return;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(Object.fromEntries(histories)), 'utf8');
+  } catch {
+    // ignore write errors
+  }
+}
 let registeredRunner: RequestRunner | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -270,6 +306,7 @@ async function probeChannel(spec: ChannelProbeSpec): Promise<void> {
 }
 
 export async function runStatusProbeCycle(forceChannels = false): Promise<StatusEndpointView[]> {
+  ensureHistoryLoaded();
   if (!registeredRunner) return getStatusSnapshot();
   for (const spec of SPECS) {
     if (spec.id === 'parse-auth' && !isApiKeyRequired()) {
@@ -321,10 +358,12 @@ export async function runStatusProbeCycle(forceChannels = false): Promise<Status
     }
   }
 
+  persistHistory();
   return getStatusSnapshot();
 }
 
 export function getStatusSnapshot(): StatusEndpointView[] {
+  ensureHistoryLoaded();
   const coreViews: StatusEndpointView[] = SPECS.map((spec) => {
     const history = histories.get(spec.id) ?? [];
     const latest = history[history.length - 1];

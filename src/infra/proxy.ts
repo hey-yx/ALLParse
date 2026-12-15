@@ -42,4 +42,46 @@ export function rotateProxy(platform: Platform, failed: string, now = Date.now()
 /** 测试用：清空冷却记忆 */
 export function resetEgressForTests(): void {
   cooling.clear();
+  dynamicCache.clear();
+}
+
+/** 动态提取代理缓存（如快代理 1 分钟私密 IP）：缓存 45s 避免超出 60s 有效期，并发请求共享同一 IP */
+const DYNAMIC_TTL_MS = 45_000;
+const dynamicCache = new Map<Platform, { proxy: string; expiresAt: number }>();
+const dynamicInflight = new Map<Platform, Promise<string | undefined>>();
+
+export function invalidateDynamicProxy(platform: Platform): void {
+  dynamicCache.delete(platform);
+}
+
+export async function resolveDynamicProxy(platform: Platform, signal?: AbortSignal): Promise<string | undefined> {
+  const cached = dynamicCache.get(platform);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.proxy;
+  }
+  const apiUrl = process.env[`PROXY_${platform.toUpperCase()}_API`]?.trim();
+  if (!apiUrl) return undefined;
+
+  const existing = dynamicInflight.get(platform);
+  if (existing) return existing;
+
+  const auth = process.env[`PROXY_${platform.toUpperCase()}_AUTH`]?.trim();
+  const task = (async () => {
+    try {
+      const res = await fetch(apiUrl, { signal: signal ?? AbortSignal.timeout(5_000) });
+      if (!res.ok) return undefined;
+      const raw = (await res.text()).trim().split(/[\r\n,]+/)[0]?.trim() ?? '';
+      if (!/^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}$/.test(raw)) return undefined;
+      const proxy = auth ? `http://${auth}@${raw}` : `http://${raw}`;
+      dynamicCache.set(platform, { proxy, expiresAt: Date.now() + DYNAMIC_TTL_MS });
+      return proxy;
+    } catch {
+      return undefined;
+    } finally {
+      dynamicInflight.delete(platform);
+    }
+  })();
+
+  dynamicInflight.set(platform, task);
+  return task;
 }
