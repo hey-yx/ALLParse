@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@umami/react-zen';
+import { HelpCircle } from 'lucide-react';
+import { track } from '../lib/track';
 import {
   fetchAdminSettings,
   updateAdminSettings,
@@ -32,7 +34,6 @@ function SourceBadge({ source }: { source: SettingSource }) {
 
 export function SettingsPage({
   previewMode = false,
-  onRequestUnlock,
 }: {
   previewMode?: boolean;
   onRequestUnlock?: () => void;
@@ -43,6 +44,26 @@ export function SettingsPage({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [priorityOpen, setPriorityOpen] = useState(false);
+  const priorityRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!priorityOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (priorityRef.current && !priorityRef.current.contains(e.target as Node)) {
+        setPriorityOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPriorityOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [priorityOpen]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,6 +92,7 @@ export function SettingsPage({
       const saved = await updateAdminSettings(form);
       setSnapshot(saved);
       setForm({ ...saved.settings });
+      track('保存系统设置');
       setNotice('已保存并立即生效（持久化于服务端 data/settings.json）');
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存设置失败');
@@ -100,6 +122,7 @@ export function SettingsPage({
       douyinUifid: '',
       douyinTtwid: '',
     });
+    track('恢复环境默认设置');
     setNotice('已填入环境变量/默认值，点击「保存设置」即可清除面板覆盖');
   }
 
@@ -133,11 +156,59 @@ export function SettingsPage({
     <div className="page" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <section className="sheet">
         <div className="pane-bar">
-          <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }} ref={priorityRef}>
             <span className="pane-bar__title">系统设置</span>
-            <span className="muted" style={{ marginLeft: '10px', fontSize: '12px' }}>
-              优先级：面板配置 &gt; 环境变量 &gt; 内置默认（留空自动回退环境变量）
-            </span>
+            <button
+              type="button"
+              aria-label="查看配置优先级说明"
+              aria-expanded={priorityOpen}
+              onClick={() => setPriorityOpen((v) => !v)}
+              title="配置优先级说明"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '22px',
+                height: '22px',
+                borderRadius: '999px',
+                border: '1px solid var(--border-subtle, rgba(128,128,128,0.28))',
+                background: 'transparent',
+                color: 'var(--text-muted, inherit)',
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              <HelpCircle size={13} />
+            </button>
+            {priorityOpen && (
+              <div
+                role="dialog"
+                aria-label="配置优先级说明"
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  left: 0,
+                  marginTop: '8px',
+                  zIndex: 30,
+                  width: '290px',
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  background: 'var(--surface-elevated, var(--bg-panel, #1e1e22))',
+                  border: '1px solid var(--border-subtle, rgba(128,128,128,0.25))',
+                  boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
+                  fontSize: '12px',
+                  lineHeight: 1.6,
+                }}
+              >
+                <div style={{ fontWeight: 600, marginBottom: '4px' }}>配置生效优先级</div>
+                <div className="muted">
+                  <strong>面板配置</strong> &gt; <strong>环境变量</strong> &gt; <strong>内置默认</strong>
+                </div>
+                <div className="muted" style={{ marginTop: '4px' }}>
+                  面板输入框留空保存时，会自动清除覆盖并回退到环境变量或内置默认值。
+                </div>
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
             <Button variant="outline" size="sm" onClick={handleResetOverrides} disabled={previewMode || saving}>
@@ -148,17 +219,6 @@ export function SettingsPage({
             </Button>
           </div>
         </div>
-
-        {previewMode && (
-          <div className="sheet-banner">
-            <span className="muted">当前为生产预览模式：敏感凭据已脱敏，且禁止修改系统设置。</span>
-            {onRequestUnlock && (
-              <Button variant="outline" size="xs" onClick={onRequestUnlock}>
-                解锁完整模式
-              </Button>
-            )}
-          </div>
-        )}
 
         {(error || notice) && (
           <div

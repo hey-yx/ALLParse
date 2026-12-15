@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@umami/react-zen';
 import { fetchStatus, probeStatus, type ProbeSample, type StatusEndpoint } from '../lib/api';
 import { IconCheck, IconRefresh } from '../components/Icons';
+import { track } from '../lib/track';
 
 const BAR_SLOTS = 30;
 
@@ -44,6 +45,7 @@ export function StatusPage() {
   async function runProbe() {
     setProbing(true);
     setError('');
+    track('立即拨测');
     try {
       const data = await probeStatus();
       setEndpoints(data);

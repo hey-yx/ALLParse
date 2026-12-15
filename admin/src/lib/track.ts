@@ -13,6 +13,7 @@ export function track(event: string, data?: Record<string, string | number | boo
 
 export const PAGE_NAMES: Record<string, string> = {
   overview: '概览',
+  bench: '测试台',
   test: '测试台',
   keys: '密钥管理',
   metrics: '运行指标',
