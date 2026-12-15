@@ -85,7 +85,7 @@ export function extractInitialState(html: string): NoteState {
     throw new AppError('UPSTREAM_CHANGED', '__INITIAL_STATE__ 不是对象字面量');
   }
   const slice = braceMatchedSlice(html, open);
-  const json = replaceBareUndefined(slice);
+  const json = sanitizeJsObjectToJson(slice);
   let state: NoteState;
   try {
     state = JSON.parse(json) as NoteState;
@@ -120,29 +120,18 @@ function braceMatchedSlice(html: string, open: number): string {
   throw new AppError('UPSTREAM_CHANGED', '__INITIAL_STATE__ 括号不配对（脚本被截断）');
 }
 
-/** 只替换 JSON 结构位置的裸 undefined；跳过字符串字面量内部 */
-function isUndefinedAt(chars: string[], i: number): boolean {
-  if (i + 9 > chars.length) return false;
-  return (
-    chars[i] === 'u' &&
-    chars[i + 1] === 'n' &&
-    chars[i + 2] === 'd' &&
-    chars[i + 3] === 'e' &&
-    chars[i + 4] === 'f' &&
-    chars[i + 5] === 'i' &&
-    chars[i + 6] === 'n' &&
-    chars[i + 7] === 'e' &&
-    chars[i + 8] === 'd'
-  );
-}
-
-function replaceBareUndefined(src: string): string {
-  const chars = src.split('');
+/**
+ * 将 JS 对象字面量（含裸 undefined、new Set([...])、new Map(...)）清洗为合法 JSON；
+ * 跳过字符串字面量内部，避免误伤正文里的 "undefined" 或 "new Set"。
+ */
+function sanitizeJsObjectToJson(src: string): string {
+  let out = '';
   let inStr = false;
   let escape = false;
-  for (let i = 0; i < chars.length; i++) {
-    const c = chars[i]!;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
     if (inStr) {
+      out += c;
       if (escape) escape = false;
       else if (c === '\\') escape = true;
       else if (c === '"') inStr = false;
@@ -150,17 +139,56 @@ function replaceBareUndefined(src: string): string {
     }
     if (c === '"') {
       inStr = true;
+      out += c;
       continue;
     }
-    if (isUndefinedAt(chars, i)) {
-      chars[i] = 'n';
-      chars[i + 1] = 'u';
-      chars[i + 2] = 'l';
-      chars[i + 3] = 'l';
-      for (let k = 4; k < 9; k++) chars[i + k] = '';
+    if (src.startsWith('undefined', i)) {
+      out += 'null';
+      i += 8;
+      continue;
+    }
+    if (src.startsWith('new Set(', i)) {
+      const close = findMatchingParen(src, i + 7);
+      if (close !== -1) {
+        const inner = src.slice(i + 8, close).trim();
+        out += inner.startsWith('[') ? sanitizeJsObjectToJson(inner) : '[]';
+        i = close;
+        continue;
+      }
+    }
+    if (src.startsWith('new Map(', i)) {
+      const close = findMatchingParen(src, i + 7);
+      if (close !== -1) {
+        out += '{}';
+        i = close;
+        continue;
+      }
+    }
+    out += c;
+  }
+  return out;
+}
+
+function findMatchingParen(src: string, openParen: number): number {
+  let depth = 0;
+  let inStr = false;
+  let escape = false;
+  for (let i = openParen; i < src.length; i++) {
+    const c = src[i]!;
+    if (inStr) {
+      if (escape) escape = false;
+      else if (c === '\\') escape = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return i;
     }
   }
-  return chars.join('');
+  return -1;
 }
 
 /* ---------- 纯函数 parse ---------- */
