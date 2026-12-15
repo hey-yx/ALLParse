@@ -20,6 +20,7 @@ const BROWSER_HEADERS: Record<string, string> = {
   'user-agent': UA,
   accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   'accept-language': 'zh-CN,zh;q=0.9',
+  'accept-encoding': 'gzip, deflate, br',
 };
 
 /** HTTP 通道单跳超时（实测单次 0.2–0.5s；总耗时仍受 ctx.signal 15s 兜底） */
