@@ -221,7 +221,7 @@ describe('管理台 ALTCHA 交互认证、安全头与 Gatus 状态拨测', () =
     const maskedBody = (await getSettingsRes.json()) as {
       data: { settings: { httpsProxy: string; proxySecret: string } };
     };
-    expect(maskedBody.data.settings.httpsProxy).toBe('http://***@proxy.local:8080');
+    expect(maskedBody.data.settings.httpsProxy).toBe('••••••••');
     expect(maskedBody.data.settings.proxySecret).toBe('••••••••');
 
     // 错误密码无法解锁

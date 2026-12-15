@@ -9,6 +9,8 @@ export interface RuntimeSettings {
   proxyTiktok?: string;
   proxyTwitter?: string;
   proxyXhs?: string;
+  proxyXhsApi?: string;
+  proxyXhsAuth?: string;
   mediaProxyEnabled?: boolean;
   mediaProxyConcurrency?: number;
   proxySecret?: string;
@@ -29,6 +31,8 @@ export interface SettingsSnapshot {
     proxyTiktok: string;
     proxyTwitter: string;
     proxyXhs: string;
+    proxyXhsApi: string;
+    proxyXhsAuth: string;
     mediaProxyEnabled: boolean;
     mediaProxyConcurrency: number;
     proxySecret: string;
@@ -46,6 +50,8 @@ export interface SettingsSnapshot {
     proxyTiktok: string;
     proxyTwitter: string;
     proxyXhs: string;
+    hasProxyXhsApiEnv: boolean;
+    hasProxyXhsAuthEnv: boolean;
     mediaProxyEnabled: boolean;
     mediaProxyConcurrency: number;
     hasProxySecretEnv: boolean;
@@ -130,6 +136,8 @@ class SettingsStore {
       'proxyTiktok',
       'proxyTwitter',
       'proxyXhs',
+      'proxyXhsApi',
+      'proxyXhsAuth',
       'proxySecret',
       'igGraphqlDocId',
       'douyinUifid',
@@ -191,6 +199,20 @@ class SettingsStore {
     const panelGlobal = cleanStr(this.data.httpsProxy);
     const envGlobal = cleanStr(process.env.HTTPS_PROXY);
     return panelGlobal ?? envGlobal ?? '';
+  }
+
+  getDynamicProxyConfig(platform: Platform): { apiUrl?: string; auth?: string } {
+    this.ensureLoaded();
+    if (platform === 'xhs') {
+      return {
+        apiUrl: cleanStr(this.data.proxyXhsApi) ?? cleanStr(process.env.PROXY_XHS_API),
+        auth: cleanStr(this.data.proxyXhsAuth) ?? cleanStr(process.env.PROXY_XHS_AUTH),
+      };
+    }
+    return {
+      apiUrl: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_API`]),
+      auth: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_AUTH`]),
+    };
   }
 
   isMediaProxyEnabled(): boolean {
@@ -271,6 +293,8 @@ class SettingsStore {
     const [proxyTiktok, sTiktok] = strVal(this.data.proxyTiktok, process.env.PROXY_TIKTOK);
     const [proxyTwitter, sTwitter] = strVal(this.data.proxyTwitter, process.env.PROXY_TWITTER);
     const [proxyXhs, sXhs] = strVal(this.data.proxyXhs, process.env.PROXY_XHS);
+    const [proxyXhsApi, sXhsApi] = strVal(this.data.proxyXhsApi, process.env.PROXY_XHS_API);
+    const [proxyXhsAuth, sXhsAuth] = strVal(this.data.proxyXhsAuth, process.env.PROXY_XHS_AUTH);
     const [proxySecret, sProxySecret] = strVal(this.data.proxySecret, process.env.PROXY_SECRET);
     const [igGraphqlDocId, sIgDoc] = strVal(this.data.igGraphqlDocId, process.env.IG_GRAPHQL_DOC_ID);
     const [douyinUifid, sUifid] = strVal(this.data.douyinUifid, process.env.DOUYIN_UIFID);
@@ -292,6 +316,8 @@ class SettingsStore {
         proxyTiktok,
         proxyTwitter,
         proxyXhs,
+        proxyXhsApi,
+        proxyXhsAuth,
         mediaProxyEnabled,
         mediaProxyConcurrency,
         proxySecret,
@@ -308,6 +334,8 @@ class SettingsStore {
         proxyTiktok: sTiktok,
         proxyTwitter: sTwitter,
         proxyXhs: sXhs,
+        proxyXhsApi: sXhsApi,
+        proxyXhsAuth: sXhsAuth,
         mediaProxyEnabled: sMediaEnabled,
         mediaProxyConcurrency: sConcurrency,
         proxySecret: sProxySecret,
@@ -324,6 +352,8 @@ class SettingsStore {
         proxyTiktok: cleanStr(process.env.PROXY_TIKTOK) ?? '',
         proxyTwitter: cleanStr(process.env.PROXY_TWITTER) ?? '',
         proxyXhs: cleanStr(process.env.PROXY_XHS) ?? '',
+        hasProxyXhsApiEnv: Boolean(cleanStr(process.env.PROXY_XHS_API)),
+        hasProxyXhsAuthEnv: Boolean(cleanStr(process.env.PROXY_XHS_AUTH)),
         mediaProxyEnabled: envMediaEnabled ?? true,
         mediaProxyConcurrency: envConcurrency ?? 2,
         hasProxySecretEnv: Boolean(cleanStr(process.env.PROXY_SECRET)),
@@ -354,12 +384,14 @@ export function maskSettingsForPreview(snapshot: SettingsSnapshot): SettingsSnap
     ...snapshot,
     settings: {
       ...snapshot.settings,
-      httpsProxy: maskProxyUrlList(snapshot.settings.httpsProxy),
-      proxyYoutube: maskProxyUrlList(snapshot.settings.proxyYoutube),
-      proxyInstagram: maskProxyUrlList(snapshot.settings.proxyInstagram),
-      proxyTiktok: maskProxyUrlList(snapshot.settings.proxyTiktok),
-      proxyTwitter: maskProxyUrlList(snapshot.settings.proxyTwitter),
-      proxyXhs: maskProxyUrlList(snapshot.settings.proxyXhs),
+      httpsProxy: maskSecret(snapshot.settings.httpsProxy),
+      proxyYoutube: maskSecret(snapshot.settings.proxyYoutube),
+      proxyInstagram: maskSecret(snapshot.settings.proxyInstagram),
+      proxyTiktok: maskSecret(snapshot.settings.proxyTiktok),
+      proxyTwitter: maskSecret(snapshot.settings.proxyTwitter),
+      proxyXhs: maskSecret(snapshot.settings.proxyXhs),
+      proxyXhsApi: maskSecret(snapshot.settings.proxyXhsApi),
+      proxyXhsAuth: maskSecret(snapshot.settings.proxyXhsAuth),
       proxySecret: maskSecret(snapshot.settings.proxySecret),
       douyinUifid: maskSecret(snapshot.settings.douyinUifid),
       douyinTtwid: maskSecret(snapshot.settings.douyinTtwid),

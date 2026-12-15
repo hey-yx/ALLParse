@@ -402,6 +402,9 @@ export interface AdminSettingsValues {
   proxyInstagram: string;
   proxyTiktok: string;
   proxyTwitter: string;
+  proxyXhs: string;
+  proxyXhsApi: string;
+  proxyXhsAuth: string;
   mediaProxyEnabled: boolean;
   mediaProxyConcurrency: number;
   proxySecret: string;
@@ -421,6 +424,9 @@ export interface AdminSettingsSnapshot {
     proxyInstagram: string;
     proxyTiktok: string;
     proxyTwitter: string;
+    proxyXhs: string;
+    hasProxyXhsApiEnv: boolean;
+    hasProxyXhsAuthEnv: boolean;
     mediaProxyEnabled: boolean;
     mediaProxyConcurrency: number;
     hasProxySecretEnv: boolean;

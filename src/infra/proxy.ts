@@ -59,13 +59,12 @@ export async function resolveDynamicProxy(platform: Platform, signal?: AbortSign
   if (cached && cached.expiresAt > Date.now()) {
     return cached.proxy;
   }
-  const apiUrl = process.env[`PROXY_${platform.toUpperCase()}_API`]?.trim();
+  const { apiUrl, auth } = settingsStore.getDynamicProxyConfig(platform);
   if (!apiUrl) return undefined;
 
   const existing = dynamicInflight.get(platform);
   if (existing) return existing;
 
-  const auth = process.env[`PROXY_${platform.toUpperCase()}_AUTH`]?.trim();
   const task = (async () => {
     try {
       const res = await fetch(apiUrl, { signal: signal ?? AbortSignal.timeout(5_000) });

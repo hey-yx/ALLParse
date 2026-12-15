@@ -88,6 +88,9 @@ export function SettingsPage({
       proxyInstagram: e.proxyInstagram,
       proxyTiktok: e.proxyTiktok,
       proxyTwitter: e.proxyTwitter,
+      proxyXhs: e.proxyXhs,
+      proxyXhsApi: '',
+      proxyXhsAuth: '',
       mediaProxyEnabled: e.mediaProxyEnabled,
       mediaProxyConcurrency: e.mediaProxyConcurrency,
       proxySecret: '',
@@ -171,12 +174,12 @@ export function SettingsPage({
         )}
 
         <div style={{ padding: '20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-          {/* 1. 海外出站代理 */}
+          {/* 1. 代理出口配置（海外统一 + 国内动态） */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
               <strong style={{ fontSize: '14px' }}>海外出站代理（HTTP 出口池）</strong>
               <p className="muted" style={{ fontSize: '12px', marginTop: '4px' }}>
-                只对 YouTube / Instagram / TikTok / X 生效；国内平台（抖音、小红书、快手、B站、微博）始终直连。支持逗号分隔多个代理自动轮换。
+                统一作用于 YouTube / Instagram / TikTok / X（国内平台不走这里）。支持逗号分隔多个代理自动轮换；可填快代理等海外隧道/固定 HTTP 代理。
               </p>
             </div>
 
@@ -194,59 +197,52 @@ export function SettingsPage({
               />
             </label>
 
+            <div style={{ marginTop: '8px', paddingTop: '12px', borderTop: '1px solid var(--border-subtle, rgba(128,128,128,0.16))' }}>
+              <strong style={{ fontSize: '14px' }}>国内解析出口代理（小红书等）</strong>
+              <p className="muted" style={{ fontSize: '12px', marginTop: '4px' }}>
+                解决云服务器机房 IP 被小红书登录墙拦截。支持动态提取 API（如快代理 1 分钟私密 IP，单 IP 缓存 45 秒）或固定 HTTP 代理。
+              </p>
+            </div>
+
             <label className="field">
               <span className="field__label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>YouTube 专用代理 (PROXY_YOUTUBE)</span>
-                <SourceBadge source={s.proxyYoutube} />
+                <span>国内代理提取 API (PROXY_XHS_API)</span>
+                <SourceBadge source={s.proxyXhsApi} />
               </span>
               <input
                 className="text-input mono"
-                value={form.proxyYoutube}
+                value={form.proxyXhsApi}
                 disabled={previewMode}
-                onChange={(e) => setForm({ ...form, proxyYoutube: e.target.value })}
-                placeholder="留空则回退全局 HTTPS_PROXY"
+                onChange={(e) => setForm({ ...form, proxyXhsApi: e.target.value })}
+                placeholder="https://dps.kdlapi.com/api/getdps/..."
               />
             </label>
 
             <label className="field">
               <span className="field__label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Instagram 专用代理 (PROXY_INSTAGRAM)</span>
-                <SourceBadge source={s.proxyInstagram} />
+                <span>国内代理认证 (PROXY_XHS_AUTH，user:pass)</span>
+                <SourceBadge source={s.proxyXhsAuth} />
               </span>
               <input
                 className="text-input mono"
-                value={form.proxyInstagram}
+                value={form.proxyXhsAuth}
                 disabled={previewMode}
-                onChange={(e) => setForm({ ...form, proxyInstagram: e.target.value })}
-                placeholder="留空则回退全局 HTTPS_PROXY"
+                onChange={(e) => setForm({ ...form, proxyXhsAuth: e.target.value })}
+                placeholder="username:password（无账密留空）"
               />
             </label>
 
             <label className="field">
               <span className="field__label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>TikTok 专用代理 (PROXY_TIKTOK)</span>
-                <SourceBadge source={s.proxyTiktok} />
+                <span>国内固定 HTTP 代理 (PROXY_XHS，可选)</span>
+                <SourceBadge source={s.proxyXhs} />
               </span>
               <input
                 className="text-input mono"
-                value={form.proxyTiktok}
+                value={form.proxyXhs}
                 disabled={previewMode}
-                onChange={(e) => setForm({ ...form, proxyTiktok: e.target.value })}
-                placeholder="留空则回退全局 HTTPS_PROXY"
-              />
-            </label>
-
-            <label className="field">
-              <span className="field__label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>X / Twitter 专用代理 (PROXY_TWITTER)</span>
-                <SourceBadge source={s.proxyTwitter} />
-              </span>
-              <input
-                className="text-input mono"
-                value={form.proxyTwitter}
-                disabled={previewMode}
-                onChange={(e) => setForm({ ...form, proxyTwitter: e.target.value })}
-                placeholder="留空则回退全局 HTTPS_PROXY"
+                onChange={(e) => setForm({ ...form, proxyXhs: e.target.value })}
+                placeholder="http://user:pass@host:port（优先于提取 API）"
               />
             </label>
           </div>

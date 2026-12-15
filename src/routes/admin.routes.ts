@@ -154,6 +154,8 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
         proxyTiktok: t.Optional(t.String()),
         proxyTwitter: t.Optional(t.String()),
         proxyXhs: t.Optional(t.String()),
+        proxyXhsApi: t.Optional(t.String()),
+        proxyXhsAuth: t.Optional(t.String()),
         mediaProxyEnabled: t.Optional(t.Boolean()),
         mediaProxyConcurrency: t.Optional(t.Number()),
         proxySecret: t.Optional(t.String()),

@@ -121,6 +121,9 @@ export function StatusPage() {
             {items.map((ep) => {
               const expanded = expandedId === ep.id;
               const bars = padHistory(ep.history);
+              const failReason = !ep.healthy
+                ? ep.lastConditions.find((c) => !c.passed)?.expr ?? ''
+                : '';
               return (
                 <div key={ep.id} className="status-item">
                   <button
@@ -140,6 +143,11 @@ export function StatusPage() {
                         <span className={ep.healthy ? 'is-ok' : 'is-error'}>{ep.uptimePct.toFixed(1)}%</span>
                       </span>
                     </div>
+                    {failReason ? (
+                      <div className="is-error" style={{ fontSize: '12px', marginTop: '4px', textAlign: 'left' }}>
+                        {failReason}
+                      </div>
+                    ) : null}
 
                     <div className="status-bars" aria-label="历史状态条">
                       {bars.map((sample, idx) =>

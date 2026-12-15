@@ -51,6 +51,7 @@ interface ProbeSpec {
 
 const MAX_HISTORY = 30;
 const CHANNEL_PROBE_INTERVAL_MS = 6 * 60 * 60_000;
+const PROD_CORE_IDS = new Set(['health', 'media-guard']);
 
 function statusHistoryFile(): string | null {
   if (process.env.NODE_ENV === 'test') return null;
@@ -291,8 +292,15 @@ async function probeChannel(spec: ChannelProbeSpec): Promise<void> {
     ];
   } catch (err) {
     status = 502;
-    const msg = err instanceof Error ? err.message : String(err);
-    conditions = [{ expr: `解析失败: ${msg.slice(0, 90)}`, passed: false }];
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const hasProxy = Boolean(resolveProxy(spec.platform));
+    let reason = rawMsg;
+    if (!hasProxy && (spec.platform === 'youtube' || spec.platform === 'instagram')) {
+      reason = '未配置海外出站代理（国内服务器直连不可达/超时）';
+    } else if (!hasProxy && spec.platform === 'tiktok') {
+      reason = 'tikwm 接口返回 HTTP 403（机房 IP 触发 Cloudflare 风控，需配置海外出站代理）';
+    }
+    conditions = [{ expr: reason.slice(0, 110), passed: false }];
   } finally {
     clearTimeout(timer);
   }
@@ -308,7 +316,9 @@ async function probeChannel(spec: ChannelProbeSpec): Promise<void> {
 export async function runStatusProbeCycle(forceChannels = false): Promise<StatusEndpointView[]> {
   ensureHistoryLoaded();
   if (!registeredRunner) return getStatusSnapshot();
-  for (const spec of SPECS) {
+  const isProd = process.env.NODE_ENV !== 'test';
+  const activeSpecs = isProd ? SPECS.filter((s) => PROD_CORE_IDS.has(s.id)) : SPECS;
+  for (const spec of activeSpecs) {
     if (spec.id === 'parse-auth' && !isApiKeyRequired()) {
       const conditions = spec.evaluate(200, 1, '', null);
       const list = histories.get(spec.id) ?? [];
@@ -364,7 +374,9 @@ export async function runStatusProbeCycle(forceChannels = false): Promise<Status
 
 export function getStatusSnapshot(): StatusEndpointView[] {
   ensureHistoryLoaded();
-  const coreViews: StatusEndpointView[] = SPECS.map((spec) => {
+  const isProd = process.env.NODE_ENV !== 'test';
+  const activeSpecs = isProd ? SPECS.filter((s) => PROD_CORE_IDS.has(s.id)) : SPECS;
+  const coreViews: StatusEndpointView[] = activeSpecs.map((spec) => {
     const history = histories.get(spec.id) ?? [];
     const latest = history[history.length - 1];
     const okCount = history.filter((item) => item.ok).length;

@@ -3,6 +3,7 @@ import { proxiedFetch } from '@/core/fetch-proxy';
 import { recordChannelDowngrade } from '@/infra/metrics';
 import { recordHttpRiskControl, shouldSkipHttp } from '@/infra/channel-policy';
 import { invalidateDynamicProxy, resolveDynamicProxy } from '@/infra/proxy';
+import { settingsStore } from '@/infra/settings';
 import type { FetchCtx, MatchResult, PlatformAdapter, RawPayload } from '@/types/platform';
 import { noteDataVerdict, parseNote } from './parse';
 
@@ -203,7 +204,7 @@ export const xhsAdapter: PlatformAdapter = {
   },
 
   async fetch(input: MatchResult, url: URL, ctx: FetchCtx): Promise<RawPayload> {
-    const hasDynamicProxy = Boolean(process.env.PROXY_XHS_API?.trim());
+    const hasDynamicProxy = Boolean(settingsStore.getDynamicProxyConfig('xhs').apiUrl);
     // 熔断粘性：HTTP 通道连续被拒期间直接走浏览器，不再每请求先吃两连 302（半开态探针放行）
     // 配了动态代理时不跳过 HTTP（浏览器不走动态代理）
     if (!hasDynamicProxy && ctx.browser && shouldSkipHttp('xhs')) {
