@@ -287,13 +287,13 @@ export function parseNote(raw: RawPayload, input: MatchResult): ParseResult {
   try {
     state = extractInitialState(html);
   } catch (err) {
-    if (err !== NO_INITIAL_STATE) throw err;
-    // IP 风控（error_code=300012 "IP at risk"）/登录墙错误页没有 state，归 RISK_CONTROL 不落 UPSTREAM_CHANGED
+    // IP 风控（error_code=300012 "IP at risk"）/登录墙/安全限制页优先归类 RISK_CONTROL，不落 UPSTREAM_CHANGED
     if (isRiskPage(html)) {
       throw new AppError('RISK_CONTROL', '小红书风控拦截（出口 IP 被平台限制或未登录，换网络后重试）', {
         noteId: input.id || undefined,
       });
     }
+    if (err !== NO_INITIAL_STATE) throw err;
     throw new AppError('UPSTREAM_CHANGED', '页面里没有 window.__INITIAL_STATE__（可能被改版或落到安全页）');
   }
   const detailMap = state.note?.noteDetailMap ?? {};
@@ -351,6 +351,7 @@ function isRiskPage(html: string): boolean {
     html.includes('/website-login') ||
     html.includes('error_code=300012') ||
     html.includes('error_code=300031') ||
-    html.includes('IP at risk')
+    html.includes('IP at risk') ||
+    html.includes('安全限制')
   );
 }

@@ -12,6 +12,36 @@ const REFERER = 'https://www.bilibili.com';
 const API = 'https://api.bilibili.com';
 const VIEW_URL = `${API}/x/web-interface/view`;
 const PLAY_URL = `${API}/x/player/playurl`;
+const SPI_URL = `${API}/x/frontend/finger/spi`;
+
+const BUVID_TTL_MS = 60 * 60 * 1000;
+let cachedBuvid: { cookie: string; expiresAt: number } | null = null;
+let inflightBuvid: Promise<string | null> | null = null;
+
+async function fetchBuvidCookie(headers: Record<string, string>, signal: AbortSignal): Promise<string | null> {
+  if (inflightBuvid) return inflightBuvid;
+  inflightBuvid = (async () => {
+    try {
+      const res = await proxiedFetch(SPI_URL, { headers, signal });
+      if (res.status !== 200) {
+        await res.body?.cancel();
+        return null;
+      }
+      const json = (await res.json()) as { data?: { b_3?: string; b_4?: string } };
+      const b3 = json.data?.b_3;
+      const b4 = json.data?.b_4;
+      if (!b3) return null;
+      const cookie = b4 ? `buvid3=${b3}; buvid4=${b4}` : `buvid3=${b3}`;
+      cachedBuvid = { cookie, expiresAt: Date.now() + BUVID_TTL_MS };
+      return cookie;
+    } catch {
+      return null;
+    } finally {
+      inflightBuvid = null;
+    }
+  })();
+  return inflightBuvid;
+}
 
 /** playurl 参数：fnval=4048 要 DASH，try_look=1 免登录拿 1080P（实测矩阵 docs/research/02 §3.2） */
 function playUrlParams(bvid: string, cid: string): URLSearchParams {
@@ -148,8 +178,23 @@ async function requestJson(
   message?: string;
   data: unknown;
 }> {
-  const res = await proxiedFetch(url, { headers, signal });
-  const text = await res.text();
+  const activeCookie = cachedBuvid && cachedBuvid.expiresAt > Date.now() ? cachedBuvid.cookie : null;
+  let res = await proxiedFetch(url, {
+    headers: activeCookie ? { ...headers, Cookie: activeCookie } : headers,
+    signal,
+  });
+  let text = await res.text();
+  if (res.status === 412) {
+    cachedBuvid = null;
+    const freshCookie = await fetchBuvidCookie(headers, signal);
+    if (freshCookie) {
+      res = await proxiedFetch(url, {
+        headers: { ...headers, Cookie: freshCookie },
+        signal,
+      });
+      text = await res.text();
+    }
+  }
   if (res.status !== 200) {
     throw new AppError('UPSTREAM_ERROR', `B站接口 HTTP ${res.status}`, {
       url: url.split('?')[0],
