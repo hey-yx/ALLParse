@@ -7,8 +7,8 @@ services:
     build:
       context: .
       args:
-        APP_VERSION: ${APP_VERSION:-1.0.7}
-    image: allparse:v${APP_VERSION:-1.0.7}
+        APP_VERSION: ${APP_VERSION:-1.0.8}
+    image: allparse:v${APP_VERSION:-1.0.8}
     container_name: allparse
     ports:
       - "${APP_PORT:-7777}:7777"
