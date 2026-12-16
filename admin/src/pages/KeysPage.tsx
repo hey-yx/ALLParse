@@ -202,12 +202,20 @@ export function KeysPage({
                         <span className="prefix-cell">
                           <span className="mono">{row.prefix}</span>
                           <span className="mono prefix-cell__mask">••••</span>
-                          <CopyButton
-                            value={row.secret ?? row.prefix}
-                            compact
-                            variant="ghost"
-                            label={row.secret ? '复制完整密钥' : '复制前缀'}
-                          />
+                          {row.secret ? (
+                            <CopyButton
+                              value={row.secret}
+                              variant="outline"
+                              label="复制密钥"
+                            />
+                          ) : (
+                            <CopyButton
+                              value={row.prefix}
+                              compact
+                              variant="ghost"
+                              label="仅可复制前缀（创建时未保存明文）"
+                            />
+                          )}
                         </span>
                       </td>
                       <td className="col-scopes">

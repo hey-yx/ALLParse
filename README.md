@@ -1,162 +1,61 @@
-<div align="center">
-
-<img src="assets/cover.png" alt="ALLParse 封面" width="840" />
-
 # ALLParse
 
-**简体中文 | [English](README.en.md)**
+**简体中文** | [English](README.en.md)
 
-*短视频解析 API：给一条分享链接，返回无水印视频或图集直链。*
-
-[![CI](https://github.com/hey-yx/allparse/actions/workflows/test.yml/badge.svg)](https://github.com/hey-yx/allparse/actions/workflows/test.yml)
-[![Coverage](https://img.shields.io/coveralls/github/hey-yx/allparse/main?style=flat-square&label=Coverage)](https://coveralls.io/github/hey-yx/allparse)
-[![Bun](https://img.shields.io/badge/Bun-1.2%2B-000000?style=flat-square&logo=bun&logoColor=white)](https://bun.sh)
-[![License](https://img.shields.io/badge/License-Apache%202.0-1f6feb?style=flat-square)](LICENSE)
-
-[在线预览][nav-demo] • [后台管理][nav-admin] • [支持平台][nav-platforms] • [快速开始][nav-start] • [API 概览][nav-api] • [常用配置][nav-config] • [文档][nav-docs]
-
-</div>
-
-ALLParse 是一个面向 9 个主流内容平台的无水印解析服务与可视化管理台。默认返回直链（客户端不带 Referer 即可下载），服务器零带宽；纯 HTTP 主通道无浏览器依赖，遇到风控自动降级浏览器兜底，并支持一条命令 Docker 部署。
+支持 9 个主流内容平台的无水印解析 API 与可视化管理台。默认返回直链（零中转带宽），纯 HTTP 通道，无浏览器依赖，单次解析通常 100–800ms（命中缓存毫秒级返回）。
 
 > [!NOTE]
-> 本项目只做链接解析：接收分享链接并返回直链地址，不存储、不转存任何媒体内容。请仅解析自己有权访问的内容（个人作品或已获授权素材），使用行为由使用者自行负责。文中平台名称与商标归各自所有者。
+> 本项目仅做链接解析，不存储或转存任何媒体内容。请仅解析自己有权访问的内容，使用行为由使用者自行负责。
 
 ## 在线预览
 
 - 管理台：https://hey-yx.com/allparse/
 - API 基地址：https://hey-yx.com/allparse/api
-- 演示账号与密码：`admin` / `allparse-admin`
+- 演示账号：`admin` / `allparse-admin`（预览模式默认只读，可在测试台直接体验解析）
 
-> [!TIP]
-> 在线演示站已开启**生产预览模式**（仅限只读查看，禁止修改密钥与系统设置；持有解锁密码可切换为完整管理模式）。如需测试解析效果，可直接在「测试台」输入分享链接体验。
-
-## 后台管理
-
-内置 React 管理台（`admin/`），开箱即用，支持 Altcha 人机验证登录、亮/暗色主题切换与生产预览只读保护：
-
-<p align="center"><img src="assets/ui-workbench.png" alt="解析工作台" width="32.5%" /><img src="assets/ui-metrics.png" alt="运行指标" width="32.5%" /><img src="assets/ui-status.png" alt="服务状态" width="32.5%" /></p>
-
-| 模块 | 核心能力 |
-|---|---|
-| 解析工作台 | 查看最近解析记录、筛选异常任务、通道与耗时详情、一键复制原链 |
-| 运行指标 | 24h / 7d / 30d 请求量、缓存命中率、P95 延迟与平台分布 |
-| 服务状态 | 内置端点可用性拨测，记录最近 30 次心跳与延迟 |
-| API 密钥 | 签发与吊销 `ak_live_...` 密钥，按 `parse:read` / `media:proxy` 控制权限 |
-| 测试台 | 粘贴分享链接在线试跑，预览无水印媒体与完整 JSON |
-| 接口文档 | 内置完整参数、错误码说明与在线调试 |
-| 系统设置 | 热更新代理池、`/media` 中转、API Key 鉴权、浏览器兜底与 `IG_GRAPHQL_DOC_ID` |
-| 预览与解锁 | `PREVIEW_MODE=true` 默认只读脱敏；输入 `ADMIN_UNLOCK_PASSWORD` 解锁完整权限 |
+<p><img src="assets/ui-workbench.png" alt="解析工作台" width="32.5%" /><img src="assets/ui-metrics.png" alt="运行指标" width="32.5%" /><img src="assets/ui-status.png" alt="服务状态" width="32.5%" /></p>
 
 ## 支持平台
 
-| 平台 | 解析通道 | 支持内容 | 说明 |
-|---|---|---|---|
-| 抖音 | 三级降级：零签名接口 → HTTP 签名 → 浏览器 | 视频、图集、实况照片 | 四档清晰度（540p / 720p / 1080p / 原片可达 4K） |
-| 小红书 | 纯 HTTP 主通道，风控自动降级浏览器 | 笔记视频、图集原图 | 视频优先 h264 master 流 |
-| 快手 | 纯 HTTP（短链展开 + 分享页数据） | 视频、图集 | 零 Cookie，默认取最高画质为主链 |
-| B 站 | 纯 HTTP（view + playurl） | 多 P 视频、DASH 音视频 | 匿名最高 1080P；直链需 Referer，默认走 `/media` 中转 |
-| 微博 | 纯 HTTP（匿名接口 + 直链换算） | 视频、图集 | 支持多档服务端清晰度 |
-| X / Twitter | 纯 HTTP（公开 syndication 接口） | 视频、GIF、图集 | 免签名，含 mp4 多码率与 HLS |
-| YouTube | 纯 API（innertube 自动切端） | 视频、Shorts（144p–4K） | 直链绑定出口 IP，自动经 `/media` 中转 |
-| Instagram | 匿名 GraphQL + 纯 HTTP `embed` 兜底 | Reels、Post、IGTV、图集 | 免配 `IG_GRAPHQL_DOC_ID` 也可解析公开作品 |
-| TikTok | 纯 HTTP 公开接口 | 无水印视频、图集、音乐 | 提供标准与高清双档 |
-
-解析结果中的 `via` 字段会如实标注本次使用的通道（`http`、`http-l2` 或 `browser`）。国内平台默认直连，海外平台可按需配置出站代理。
+| 平台 | 支持内容 | 说明 |
+|---|---|---|
+| 抖音 | 视频、图集、实况照片 | 纯 HTTP（零签名接口 + HTTP 签名） |
+| 小红书 | 笔记视频、图集原图 | 纯 HTTP，支持动态代理重试 |
+| 快手 | 视频、图集 | 纯 HTTP（短链展开 + 分享页数据） |
+| B 站 | 多 P 视频、DASH 音视频 | 纯 HTTP，默认经 `/media` 中转 |
+| 微博 | 视频、图集 | 纯 HTTP（匿名接口 + 直链换算） |
+| X / Twitter | 视频、GIF、图集 | 纯 HTTP（公开 syndication 接口） |
+| YouTube | 视频、Shorts | 纯 API（innertube），经 `/media` 中转 |
+| Instagram | Reels、Post、IGTV、图集 | 匿名 GraphQL + 纯 HTTP `embed` |
+| TikTok | 无水印视频、图集、音乐 | 纯 HTTP 公开接口 |
 
 ## 快速开始
 
-### 本地运行
+把下面这段提示词直接发给 AI 即可完成本地运行或 Docker 部署：
 
-前置条件：安装 [Bun](https://bun.sh) 1.2+。
-
-```bash
-git clone https://github.com/hey-yx/ALLParse.git
-cd ALLParse
-cp .env.example .env                 # 可选；不复制也会使用内置默认配置直接启动
-bun install
-bun dev                              # 启动后端（默认端口 7777）
-curl http://127.0.0.1:7777/health    # 返回 {"status":"ok",...} 即就绪
+```text
+请读取当前仓库的 package.json、docker-compose.yml 和 .env.example，帮我完成 ALLParse 的配置、启动与健康检查验证（本地用 Bun 运行，或通过 Docker Compose 部署到服务器）。
 ```
-
-如需本地启动管理台：
-
-```bash
-cd admin && bun install && bun run dev
-```
-
-调用 `/parse` 接口（本地调试若不想校验密钥，可设置 `REQUIRE_API_KEY=false`）：
-
-```bash
-curl -X POST http://127.0.0.1:7777/parse \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer <API_KEY>' \
-  -d '{"url": "<分享链接>"}'
-```
-
-返回的 `data.assets[].url` 即为无水印直链。
-
-### Docker 部署
-
-```bash
-cp .env.example .env   # 可选；不创建 .env 也能直接启动，生产环境建议修改 ADMIN_PASSWORD
-docker compose up -d --build
-```
-
-默认暴露 `7777` 端口（可通过 `APP_PORT=7778 docker compose up -d --build` 修改）。镜像基于 `alpine:3.22` 多阶段构建，默认不含 Chromium（纯 HTTP 轻量镜像）；如需启用浏览器兜底，可传 `--build-arg WITH_CHROMIUM=true` 构建。
-
-## API 概览
-
-所有响应遵循统一 JSON 信封格式：
-
-```json
-{ "success": true, "data": { ... } }
-{ "success": false, "data": null, "error": { "code": "RISK_CONTROL", "message": "..." } }
-```
-
-| 端点 | 用途 | 说明 |
-|---|---|---|
-| `POST /parse` / `GET /parse?url=` | 链接解析主接口 | 自动展开短链并缓存结果（最长 30 分钟），默认按 IP 限流 30 次/分钟 |
-| `GET /media?u=&exp=&sig=` | 可选流式中转 | 默认自动启用（可配 `PROXY_SECRET` 固定密钥）；用于中转绑 IP/Referer 的直链或指定下载文件名 |
-| `GET /health` / `GET /ready` | 存活与就绪探针 | 供容器健康检查与负载均衡探测使用 |
-| `GET /platforms` | 平台能力清单 | 返回已注册平台名称、支持域名与能力声明 |
-| `GET /metrics` | Prometheus 指标 | 输出解析次数、耗时、缓存命中、通道降级与熔断状态 |
-
-完整调用示例、清晰度选择、DASH 音视频合成、`/media` HMAC 签名与错误码处置请查看 [`docs/调用案例.md`](docs/调用案例.md)。
 
 ## 常用配置
 
-全部配置通过环境变量注入，完整模板见 [`.env.example`](.env.example)：
+完整环境变量见 [`.env.example`](.env.example)：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `PORT` | `7777` | 服务监听端口 |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `allparse-admin` | 管理台登录账号与密码（生产部署请务必修改） |
-| `PREVIEW_MODE` | `false` | 生产预览模式（`true` 时管理台默认只读并脱敏敏感设置，禁止创建/吊销密钥与改配置） |
-| `ADMIN_UNLOCK_PASSWORD` | 未配置 | 非预览模式解锁密码（开启 `PREVIEW_MODE` 后输入此密码可解锁完整管理权限） |
-| `REQUIRE_API_KEY` | 运行时开启 | 是否强制 `/parse` 校验 API Key（设 `false` 可关闭） |
-| `BROWSER_FALLBACK` | `on` | 浏览器兜底总开关；设 `off` 仅走纯 HTTP，可节省 400-600 MB 内存 |
-| `PROXY_SECRET` | 启动自动生成 | `/media` 签名密钥；固定配置可避免重启后旧中转链接失效（`MEDIA_PROXY=off` 关闭） |
-| `IG_GRAPHQL_DOC_ID` | 未配置 | Instagram 匿名 GraphQL 的 `doc_id` |
-| `PROXY_<PLATFORM>` / `HTTPS_PROXY` | 未配置 | 海外平台出站代理（如 `PROXY_YOUTUBE`），支持逗号分隔多出口池轮换；国内平台始终直连 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `allparse-admin` | 管理台登录凭据 |
+| `PREVIEW_MODE` | `false` | 预览模式（`true` 时默认只读，可用 `ADMIN_UNLOCK_PASSWORD` 解锁） |
+| `REQUIRE_API_KEY` | 运行时开启 | 是否强制 `/parse` 校验 API Key（`false` 关闭） |
+| `PROXY_SECRET` | 启动自动生成 | `/media` 签名密钥（`MEDIA_PROXY=off` 可关闭中转） |
+| `PROXY_<PLATFORM>` / `HTTPS_PROXY` | 未配置 | 海外平台出站代理，支持逗号分隔多出口轮换 |
 
-## 本地开发与文档
+## 相关文档
 
-```bash
-bun test              # 运行离线回归与浏览器兜底测试
-bun run typecheck     # TypeScript 类型检查
-bun run test:status   # 一键查看格式、类型、单测与覆盖率状态
-```
+- [`docs/调用案例.md`](docs/调用案例.md)：API 端点、签名算法与错误码说明
+- [`docs/详解-原理与使用.md`](docs/详解-原理与使用.md)：风控、熔断策略与排错指南
+- [`docs/开发者指南.md`](docs/开发者指南.md)：代码架构与平台插件开发规范
 
-- [`docs/调用案例.md`](docs/调用案例.md)：各平台调用示例、签名算法与错误码处置
-- [`docs/详解-原理与使用.md`](docs/详解-原理与使用.md)：风控降级、熔断策略与排错指南
-- [`docs/开发者指南.md`](docs/开发者指南.md)：代码架构、平台插件开发规范与指标说明
-- [`docs/research/`](docs/research/)：各平台 API 调研与实测记录
+## Star History
 
-[nav-demo]: #在线预览
-[nav-admin]: #后台管理
-[nav-platforms]: #支持平台
-[nav-start]: #快速开始
-[nav-api]: #api-概览
-[nav-config]: #常用配置
-[nav-docs]: #本地开发与文档
+[![Star History Chart](https://api.star-history.com/svg?repos=hey-yx/ALLParse&type=Date)](https://www.star-history.com/#hey-yx/ALLParse&Date)

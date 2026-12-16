@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@umami/react-zen';
 import { fetchTasks, type ParseTask, type TaskState } from '../lib/api';
 import { IconAlert, IconCheck, IconCopy, IconPlay, IconRefresh } from '../components/Icons';
+import { ProxiedVideo } from '../components/ui';
 
 const STATE_LABEL: Record<TaskState, string> = {
   cached: '缓存命中',
@@ -209,15 +210,11 @@ export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
                     {currentAsset && !mediaFailed ? (
                       <div className="media-preview-wrap">
                         {currentAsset.type === 'video' ? (
-                          <video
-                            key={currentAsset.url}
+                          <ProxiedVideo
                             className="media-preview"
                             src={currentAsset.url}
+                            title={activeTask.title}
                             poster={currentAsset.coverUrl}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            {...({ referrerPolicy: 'no-referrer' } as Record<string, string>)}
                             onError={() => setMediaFailed(true)}
                           />
                         ) : currentAsset.type === 'image' ? (

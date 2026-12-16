@@ -33,6 +33,7 @@ import {
   IconActivity,
   IconChart,
   IconCode,
+  IconGithub,
   IconInbox,
   IconKey,
   IconLogout,
@@ -42,6 +43,8 @@ import {
   IconSun,
   IconTerminal,
 } from './components/Icons';
+
+const GITHUB_URL = 'https://github.com/hey-yx/ALLParse';
 
 type PageKey = 'overview' | 'metrics' | 'status' | 'api' | 'keys' | 'bench' | 'settings';
 
@@ -247,11 +250,23 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="rail">
-        <button className="rail__brand" onClick={() => navigate('overview')} aria-label="回到解析工作台">
-          <BrandMark />
-          <span className="rail__name">ALLParse</span>
-          <span className="rail__ver mono" title={versionTitle}>v{displayVersion}</span>
-        </button>
+        <div className="rail__head">
+          <button className="rail__brand" onClick={() => navigate('overview')} aria-label="回到解析工作台">
+            <BrandMark />
+            <span className="rail__name">ALLParse</span>
+            <span className="rail__ver mono" title={versionTitle}>v{displayVersion}</span>
+          </button>
+          <a
+            className="rail-icon-link"
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="GitHub 仓库"
+            title="GitHub 仓库"
+          >
+            <IconGithub size={14} />
+          </a>
+        </div>
 
         <nav className="rail__nav" aria-label="主导航">
           {PAGES.map((item) => {
@@ -331,16 +346,34 @@ export default function App() {
               <span className={`dot ${backend.online ? 'dot--ok' : backend.checking ? '' : 'dot--bad'}`} aria-hidden />
               <span className="mono">{backend.online ? `${backend.latency ?? 0}ms` : '离线'}</span>
             </button>
+            <a
+              className="rail-theme"
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="GitHub 仓库"
+              title="GitHub 仓库"
+            >
+              <IconGithub size={14} />
+            </a>
             <button
               className="rail-theme"
               onClick={() => {
-              const nextTheme = theme === 'dark' ? 'light' : 'dark';
-              track('切换主题', { 主题: nextTheme === 'dark' ? '深色' : '浅色' });
-              setTheme(nextTheme);
-            }}
+                const nextTheme = theme === 'dark' ? 'light' : 'dark';
+                track('切换主题', { 主题: nextTheme === 'dark' ? '深色' : '浅色' });
+                setTheme(nextTheme);
+              }}
               aria-label={theme === 'dark' ? '切换到浅色' : '切换到深色'}
             >
               {theme === 'dark' ? <IconSun size={14} /> : <IconMoon size={14} />}
+            </button>
+            <button
+              className="rail-theme"
+              onClick={() => void handleLogout()}
+              aria-label={`退出登录 (${adminUser})`}
+              title={`退出登录 (${adminUser})`}
+            >
+              <IconLogout size={14} />
             </button>
           </div>
         </header>

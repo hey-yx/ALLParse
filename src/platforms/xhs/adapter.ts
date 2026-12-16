@@ -26,8 +26,9 @@ const BROWSER_HEADERS: Record<string, string> = {
 
 /** HTTP 通道单跳超时（实测单次 0.2–0.5s；总耗时仍受 ctx.signal 15s 兜底） */
 const BROWSER_TIMEOUT_MS = 12_000;
-/** 登录墙重试上限：换连接重试 1 次（调研 §4.2），连续 2 次 → 浏览器兜底 */
+/** 登录墙重试上限：无动态代理时换连接重试 1 次；配了动态代理池时换出口 IP 最多重试 3 次 */
 const LOGINWALL_RETRIES = 1;
+const DYNAMIC_PROXY_LOGINWALL_RETRIES = 3;
 
 /** fetch 注入点：离线单测换假通道（真通道 = proxiedFetch + Chrome TLS 指纹伪装） */
 export type XhsFetchClient = (url: string, init: RequestInit) => Promise<Response>;
@@ -55,11 +56,18 @@ function noteUrl(input: MatchResult, url: URL): string {
     : `https://www.xiaohongshu.com${path}`;
 }
 
-/** 纯 HTTP 通道：三件套头直抓主文档，登录墙换连接重试 1 次（调研 §4.2） */
-async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx, proxy?: string): Promise<RawPayload> {
+/** 纯 HTTP 通道：三件套头直抓主文档，登录墙换连接/动态代理重试 */
+async function fetchViaHttp(
+  input: MatchResult,
+  url: URL,
+  ctx: FetchCtx,
+  proxy?: string,
+  hasDynamicProxy = false,
+): Promise<RawPayload> {
   const target = noteUrl(input, url);
   let activeProxy = proxy;
   let loginwall = 0;
+  const maxRetries = !ctx.proxyUrl && hasDynamicProxy ? DYNAMIC_PROXY_LOGINWALL_RETRIES : LOGINWALL_RETRIES;
   for (;;) {
     let res: Response;
     try {
@@ -69,6 +77,7 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx, proxy?:
             headers: BROWSER_HEADERS,
             signal: ctx.signal,
             proxy: activeProxy,
+            impersonate: 'chrome',
           })
         : await client(target, {
             redirect: 'manual',
@@ -97,7 +106,7 @@ async function fetchViaHttp(input: MatchResult, url: URL, ctx: FetchCtx, proxy?:
         });
       }
       loginwall += 1;
-      if (loginwall > LOGINWALL_RETRIES) {
+      if (loginwall > maxRetries) {
         throw new AppError('UPSTREAM_ERROR', '小红书登录墙（HTTP 通道请求头被拒）', {
           noteId: input.id || undefined,
           status: res.status,
@@ -213,7 +222,7 @@ export const xhsAdapter: PlatformAdapter = {
     }
     const proxy = ctx.proxyUrl ?? (await resolveDynamicProxy('xhs', ctx.signal));
     try {
-      return await fetchViaHttp(input, url, ctx, proxy);
+      return await fetchViaHttp(input, url, ctx, proxy, hasDynamicProxy);
     } catch (err) {
       // 降级判定（调研 §4.2）：登录墙（头被拒）与 200 壳页（UPSTREAM_CHANGED）交浏览器验证；
       // IP 风控/token 失效降级无意义，如实上抛；无浏览器环境、信号已取消时原样上抛

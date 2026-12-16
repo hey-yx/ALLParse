@@ -182,6 +182,20 @@ export function signMediaUrl(url: string, nowSec = Math.floor(Date.now() / 1000)
   return { url, exp, sig: sign(url, exp) };
 }
 
+/** 为管理台预览生成签名 /media 地址（校验白名单并自动将 http 升级为 https） */
+export function buildSignedMediaUrl(rawUrl: string, origin: string, title?: string): string {
+  const normalized = rawUrl.startsWith('http://') ? `https://${rawUrl.slice('http://'.length)}` : rawUrl;
+  const safe = assertSafeHost(normalized, allowedHosts());
+  const { exp, sig } = signMediaUrl(safe.href);
+  const q = new URLSearchParams({
+    u: Buffer.from(safe.href).toString('base64url'),
+    exp: String(exp),
+    sig,
+  });
+  if (title) q.set('title', title);
+  return `${origin}/media?${q}`;
+}
+
 interface VerifiedMedia {
   url: string;
   exp: number;
@@ -324,21 +338,69 @@ export function assertSafeHost(rawUrl: string, allowlist: string[]): URL {
   return u;
 }
 
-/** 手动跟随 302：每一跳重新做 SSRF 校验 + 重新注入头（实测坑 2） */
+/** 判定是否为内网/回环/链路本地/元数据地址，防止 302 跳转 SSRF */
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true;
+  }
+  if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) {
+    return true;
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+/** 302 跳转目标校验：B 站等平台会 302 到动态 PCDN 边缘节点，允许公网 https 域名但严禁内网/元数据地址 */
+function assertSafeRedirectHost(rawUrl: string): URL {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new AppError('INVALID_URL', '跳转地址不是合法 URL', {
+      url: rawUrl.slice(0, 120),
+    });
+  }
+  if (u.protocol !== 'https:') {
+    throw new AppError('CONTENT_RESTRICTED', '中转只允许 https 链接', {
+      protocol: u.protocol,
+    });
+  }
+  if (isPrivateOrLocalHost(u.hostname)) {
+    throw new AppError('CONTENT_RESTRICTED', '跳转域名不在允许列表', {
+      host: u.hostname,
+    });
+  }
+  return u;
+}
+
+/** 手动跟随 302：首跳校验白名单，后续跳转校验公网非内网域名（兼容 B 站 PCDN 边缘节点）+ 继承 Referer */
 export async function fetchUpstream(
   target: string,
   requestHeaders: Headers,
   method: 'GET' | 'HEAD',
   allowlist: string[],
   depth = 0,
+  inheritedReferer?: string,
 ): Promise<Response> {
   if (depth > MAX_REDIRECTS) {
     throw new AppError('UPSTREAM_ERROR', '上游重定向超过 5 跳', {
       url: target.slice(0, 120),
     });
   }
-  const u = assertSafeHost(target, allowlist);
+  const u = depth === 0 ? assertSafeHost(target, allowlist) : assertSafeRedirectHost(target);
   const headers = new Headers(upstreamHeadersFor(u.hostname));
+  if (!headers.has('referer') && inheritedReferer) {
+    headers.set('referer', inheritedReferer);
+  }
   for (const k of PASSTHROUGH_HEADERS) {
     const v = requestHeaders.get(k);
     if (v) headers.set(k, v);
@@ -351,7 +413,8 @@ export async function fetchUpstream(
     const loc = res.headers.get('location');
     await res.body?.cancel(); // 302 必须取消 body，防连接泄漏
     if (!loc) return res;
-    return fetchUpstream(new URL(loc, u).href, requestHeaders, method, allowlist, depth + 1);
+    const nextReferer = headers.get('referer') ?? inheritedReferer;
+    return fetchUpstream(new URL(loc, u).href, requestHeaders, method, allowlist, depth + 1, nextReferer);
   }
   return res;
 }
@@ -366,8 +429,9 @@ export function buildMediaResponseHeaders(upstream: Headers): Headers {
   }
   const cl = upstream.get('content-length');
   if (cl) out.set('content-length', cl);
-  const ct = upstream.get('content-type');
-  out.set('content-type', !ct || ct.includes('octet-stream') ? 'video/mp4' : ct);
+  const ct = upstream.get('content-type')?.toLowerCase() ?? '';
+  const isMediaCt = ct.startsWith('video/') || ct.startsWith('audio/') || ct.startsWith('image/');
+  out.set('content-type', isMediaCt ? upstream.get('content-type')! : 'video/mp4');
   out.set('accept-ranges', 'bytes');
   out.set('cache-control', 'public, max-age=3600');
   // 浏览器跨域播放需要；Range 头不脱敏，前端才能算 seek

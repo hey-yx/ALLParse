@@ -18,6 +18,8 @@ import { apiKeyStore } from '@/services/api-keys';
 import { historyStore, type RangeKey } from '@/infra/history';
 import { getStatusSnapshot, runStatusProbeCycle } from '@/infra/status-monitor';
 import { maskSettingsForPreview, settingsStore } from '@/infra/settings';
+import { buildSignedMediaUrl, isProxyConfigured } from '@/services/media-proxy';
+import { publicBaseUrl } from '@/routes/parse.routes';
 import { clientIp } from '@/services/limiter';
 
 function requireAdmin(request: Request): AdminSession {
@@ -165,6 +167,25 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
         igGraphqlDocId: t.Optional(t.String()),
         douyinUifid: t.Optional(t.String()),
         douyinTtwid: t.Optional(t.String()),
+      }),
+    },
+  )
+  .post(
+    '/media-sign',
+    ({ body, request }) => {
+      requireAdmin(request);
+      if (!isProxyConfigured()) {
+        return ok({ url: body.url, proxied: false });
+      }
+      return ok({
+        url: buildSignedMediaUrl(body.url, publicBaseUrl(request), body.title),
+        proxied: true,
+      });
+    },
+    {
+      body: t.Object({
+        url: t.String({ minLength: 8 }),
+        title: t.Optional(t.String()),
       }),
     },
   );

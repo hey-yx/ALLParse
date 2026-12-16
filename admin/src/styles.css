@@ -206,6 +206,31 @@ textarea {
   gap: 12px;
 }
 
+.rail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rail-icon-link {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .rail-icon-link:hover {
+    color: var(--text);
+    background: var(--raised);
+  }
+}
+
 .rail__brand {
   display: flex;
   align-items: center;
@@ -2103,10 +2128,13 @@ button:active:not(:disabled) {
   }
 
   .prefix-cell {
-    max-width: 112px;
+    max-width: none;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .prefix-cell .mono {
+    max-width: 92px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2146,12 +2174,13 @@ button:active:not(:disabled) {
 
   .mobile-tabs {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(7, 1fr);
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
-    height: 56px;
+    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     background: var(--sheet);
     border-top: 1px solid var(--line-weak);
     z-index: 40;

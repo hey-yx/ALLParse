@@ -52,7 +52,7 @@ function guessPlatform(rawUrl: string): Platform | null {
 }
 
 /** 还原外部可见的请求基地址（兼容反向代理的 X-Forwarded-Proto / Host / X-Forwarded-Prefix 子路径） */
-function publicBaseUrl(request: Request): string {
+export function publicBaseUrl(request: Request): string {
   const url = new URL(request.url);
   const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || url.protocol.replace(/:$/, '');
   const host = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim() || request.headers.get('host') || url.host;

@@ -4,7 +4,7 @@ import { Button } from '@umami/react-zen';
 import { API_BASE, callApi, fetchKeys, getSavedApiKey, setSavedApiKey, type ApiKeyRow } from '../lib/api';
 import { PLATFORM_NAMES } from '../lib/docs';
 import { IconAlert, IconArrowUpRight, IconLink, IconPlay } from '../components/Icons';
-import { CopyButton } from '../components/ui';
+import { CopyButton, ProxiedVideo } from '../components/ui';
 
 interface MediaAsset {
   type: string;
@@ -206,18 +206,22 @@ export function TestBenchPage() {
           <div className="bench-form__body">
             <label className="field">
               <span className="field__label">API 密钥</span>
-              <input
-                className="text-input mono"
-                value={apiKey}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setApiKey(next);
-                  setSavedApiKey(next);
-                }}
-                placeholder="ak_live_…（在「API 密钥」页创建）"
-                spellCheck={false}
-                autoComplete="off"
-              />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  className="text-input mono"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={apiKey}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setApiKey(next);
+                    setSavedApiKey(next);
+                  }}
+                  placeholder="ak_live_…（在「API 密钥」页创建）"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {apiKey.trim() && <CopyButton value={apiKey.trim()} label="复制密钥" variant="outline" />}
+              </div>
             </label>
 
             {previewKeys.length > 0 && (
@@ -407,14 +411,11 @@ export function TestBenchPage() {
                       </div>
                     </div>
                     {asset.type === 'video' ? (
-                      <video
+                      <ProxiedVideo
                         className="asset-preview"
                         src={asset.url}
+                        title={data.title}
                         poster={asset.coverUrl}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        {...({ referrerPolicy: 'no-referrer' } as Record<string, string>)}
                       />
                     ) : asset.type === 'image' ? (
                       <img className="asset-preview" src={asset.url} alt={`${data.title}-${index + 1}`} referrerPolicy="no-referrer" />

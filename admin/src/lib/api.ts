@@ -460,3 +460,17 @@ export function updateAdminSettings(patch: Partial<AdminSettingsValues>): Promis
     body: JSON.stringify(patch),
   });
 }
+
+export async function signAdminMedia(url: string, title?: string): Promise<string> {
+  if (!url || url.includes('/media?')) return url;
+  try {
+    const res = await fetchJson<{ url: string; proxied: boolean }>('/admin/media-sign', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, ...(title ? { title } : {}) }),
+    });
+    return res.url || url;
+  } catch {
+    return url;
+  }
+}

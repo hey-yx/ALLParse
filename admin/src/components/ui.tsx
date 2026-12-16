@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@umami/react-zen';
+import { signAdminMedia } from '../lib/api';
 import { IconCheck, IconCopy } from './Icons';
 
 async function writeClipboard(value: string) {
@@ -76,5 +77,54 @@ export function TierBar({ value, tone = 'brand' }: { value: number; tone?: 'bran
     <span className={`tier-bar ${tone === 'muted' ? 'tier-bar--muted' : ''}`}>
       <span style={{ width: `${Math.min(100, Math.max(0, value * 100))}%` }} />
     </span>
+  );
+}
+
+/** 自动经 /media 签名中转播放视频，解决浏览器直连 CDN 的 Referer 403 与 http 混合内容问题 */
+export function ProxiedVideo({
+  src,
+  title,
+  poster,
+  className,
+  onError,
+}: {
+  src: string;
+  title?: string;
+  poster?: string;
+  className?: string;
+  onError?: () => void;
+}) {
+  const [resolvedSrc, setResolvedSrc] = useState(() => (src.includes('/media?') ? src : ''));
+
+  useEffect(() => {
+    if (src.includes('/media?')) {
+      setResolvedSrc(src);
+      return;
+    }
+    let cancelled = false;
+    setResolvedSrc('');
+    void signAdminMedia(src, title).then((signed) => {
+      if (!cancelled) setResolvedSrc(signed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, title]);
+
+  if (!resolvedSrc) {
+    return <div className={className} aria-label="正在加载视频预览" />;
+  }
+
+  return (
+    <video
+      key={resolvedSrc}
+      className={className}
+      src={resolvedSrc}
+      poster={poster}
+      controls
+      playsInline
+      preload="metadata"
+      onError={onError}
+    />
   );
 }
