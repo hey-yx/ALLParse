@@ -462,7 +462,7 @@ export function updateAdminSettings(patch: Partial<AdminSettingsValues>): Promis
 }
 
 export async function signAdminMedia(url: string, title?: string): Promise<string> {
-  if (!url || url.includes('/media?')) return url;
+  if (!url) return url;
   try {
     const res = await fetchJson<{ url: string; proxied: boolean }>('/admin/media-sign', {
       method: 'POST',

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@umami/react-zen';
 import { fetchTasks, type ParseTask, type TaskState } from '../lib/api';
 import { IconAlert, IconCheck, IconCopy, IconPlay, IconRefresh } from '../components/Icons';
-import { ProxiedVideo } from '../components/ui';
+import { ProxiedImage, ProxiedVideo } from '../components/ui';
 
 const STATE_LABEL: Record<TaskState, string> = {
   cached: '缓存命中',
@@ -218,12 +218,11 @@ export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
                             onError={() => setMediaFailed(true)}
                           />
                         ) : currentAsset.type === 'image' ? (
-                          <img
-                            key={currentAsset.url}
+                          <ProxiedImage
                             className="media-preview"
                             src={currentAsset.url}
+                            title={activeTask.title}
                             alt={activeTask.title}
-                            referrerPolicy="no-referrer"
                             onError={() => setMediaFailed(true)}
                           />
                         ) : null}

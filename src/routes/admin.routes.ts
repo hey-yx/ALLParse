@@ -174,11 +174,21 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
     '/media-sign',
     ({ body, request }) => {
       requireAdmin(request);
+      let targetUrl = body.url;
+      try {
+        const parsed = new URL(targetUrl, 'http://localhost');
+        const encoded = parsed.searchParams.get('u');
+        if (parsed.pathname.endsWith('/media') && encoded) {
+          targetUrl = Buffer.from(encoded, 'base64url').toString('utf8');
+        }
+      } catch {
+        // keep original body.url
+      }
       if (!isProxyConfigured()) {
-        return ok({ url: body.url, proxied: false });
+        return ok({ url: targetUrl, proxied: false });
       }
       return ok({
-        url: buildSignedMediaUrl(body.url, publicBaseUrl(request), body.title),
+        url: buildSignedMediaUrl(targetUrl, publicBaseUrl(request), body.title),
         proxied: true,
       });
     },

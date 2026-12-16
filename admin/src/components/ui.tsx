@@ -80,7 +80,39 @@ export function TierBar({ value, tone = 'brand' }: { value: number; tone?: 'bran
   );
 }
 
-/** 自动经 /media 签名中转播放视频，解决浏览器直连 CDN 的 Referer 403 与 http 混合内容问题 */
+function isFreshMediaProxyUrl(src: string): boolean {
+  if (!src.includes('/media?')) return false;
+  try {
+    const u = new URL(src, window.location.origin);
+    const exp = Number(u.searchParams.get('exp'));
+    return Number.isFinite(exp) && exp > Math.floor(Date.now() / 1000) + 60;
+  } catch {
+    return false;
+  }
+}
+
+function useProxiedMediaUrl(src: string, title?: string): string {
+  const [resolvedSrc, setResolvedSrc] = useState(() => (isFreshMediaProxyUrl(src) ? src : ''));
+
+  useEffect(() => {
+    if (isFreshMediaProxyUrl(src)) {
+      setResolvedSrc(src);
+      return;
+    }
+    let cancelled = false;
+    setResolvedSrc('');
+    void signAdminMedia(src, title).then((signed) => {
+      if (!cancelled) setResolvedSrc(signed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, title]);
+
+  return resolvedSrc;
+}
+
+/** 自动经 /media 签名中转播放视频，解决浏览器直连 CDN 的 Referer 403、http 混合内容与过期签名问题 */
 export function ProxiedVideo({
   src,
   title,
@@ -94,22 +126,7 @@ export function ProxiedVideo({
   className?: string;
   onError?: () => void;
 }) {
-  const [resolvedSrc, setResolvedSrc] = useState(() => (src.includes('/media?') ? src : ''));
-
-  useEffect(() => {
-    if (src.includes('/media?')) {
-      setResolvedSrc(src);
-      return;
-    }
-    let cancelled = false;
-    setResolvedSrc('');
-    void signAdminMedia(src, title).then((signed) => {
-      if (!cancelled) setResolvedSrc(signed);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [src, title]);
+  const resolvedSrc = useProxiedMediaUrl(src, title);
 
   if (!resolvedSrc) {
     return <div className={className} aria-label="正在加载视频预览" />;
@@ -124,6 +141,38 @@ export function ProxiedVideo({
       controls
       playsInline
       preload="metadata"
+      onError={onError}
+    />
+  );
+}
+
+/** 自动经 /media 签名中转加载图片，解决 http 混合内容与防盗链导致无法预览的问题 */
+export function ProxiedImage({
+  src,
+  title,
+  alt,
+  className,
+  onError,
+}: {
+  src: string;
+  title?: string;
+  alt: string;
+  className?: string;
+  onError?: () => void;
+}) {
+  const resolvedSrc = useProxiedMediaUrl(src, title);
+
+  if (!resolvedSrc) {
+    return <div className={className} aria-label="正在加载图片预览" />;
+  }
+
+  return (
+    <img
+      key={resolvedSrc}
+      className={className}
+      src={resolvedSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
       onError={onError}
     />
   );

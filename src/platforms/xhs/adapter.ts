@@ -26,9 +26,9 @@ const BROWSER_HEADERS: Record<string, string> = {
 
 /** HTTP 通道单跳超时（实测单次 0.2–0.5s；总耗时仍受 ctx.signal 15s 兜底） */
 const BROWSER_TIMEOUT_MS = 12_000;
-/** 登录墙重试上限：无动态代理时换连接重试 1 次；配了动态代理池时换出口 IP 最多重试 3 次 */
+/** 登录墙重试上限：无动态代理时换连接重试 1 次；配了动态代理池时换出口 IP 最多重试 2 次 */
 const LOGINWALL_RETRIES = 1;
-const DYNAMIC_PROXY_LOGINWALL_RETRIES = 3;
+const DYNAMIC_PROXY_LOGINWALL_RETRIES = 2;
 
 /** fetch 注入点：离线单测换假通道（真通道 = proxiedFetch + Chrome TLS 指纹伪装） */
 export type XhsFetchClient = (url: string, init: RequestInit) => Promise<Response>;
@@ -77,7 +77,6 @@ async function fetchViaHttp(
             headers: BROWSER_HEADERS,
             signal: ctx.signal,
             proxy: activeProxy,
-            impersonate: 'chrome',
           })
         : await client(target, {
             redirect: 'manual',

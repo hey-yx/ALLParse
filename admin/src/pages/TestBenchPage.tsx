@@ -4,7 +4,7 @@ import { Button } from '@umami/react-zen';
 import { API_BASE, callApi, fetchKeys, getSavedApiKey, setSavedApiKey, type ApiKeyRow } from '../lib/api';
 import { PLATFORM_NAMES } from '../lib/docs';
 import { IconAlert, IconArrowUpRight, IconLink, IconPlay } from '../components/Icons';
-import { CopyButton, ProxiedVideo } from '../components/ui';
+import { CopyButton, ProxiedImage, ProxiedVideo } from '../components/ui';
 
 interface MediaAsset {
   type: string;
@@ -418,7 +418,7 @@ export function TestBenchPage() {
                         poster={asset.coverUrl}
                       />
                     ) : asset.type === 'image' ? (
-                      <img className="asset-preview" src={asset.url} alt={`${data.title}-${index + 1}`} referrerPolicy="no-referrer" />
+                      <ProxiedImage className="asset-preview" src={asset.url} title={data.title} alt={`${data.title}-${index + 1}`} />
                     ) : null}
                   </div>
                 ))}
