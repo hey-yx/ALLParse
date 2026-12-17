@@ -1,6 +1,6 @@
 {
   "name": "allparse",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "type": "module",
   "scripts": {
     "dev": "bun scripts/dev-stack.ts",
