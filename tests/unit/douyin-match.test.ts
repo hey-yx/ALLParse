@@ -33,4 +33,13 @@ describe('douyin match（纯函数）', () => {
   test('非抖音链接返回 null', () => {
     expect(douyinAdapter.match(u('https://example.com/video/123'))).toBeNull();
   });
+
+  test('用户主页链接抛出明确的不支持提示', () => {
+    expect(() => douyinAdapter.match(u('https://www.douyin.com/user/MS4wLjABAAAAZ3biEcwfqsn'))).toThrow(
+      '暂不支持解析抖音 (douyin) 用户主页链接',
+    );
+    expect(() => douyinAdapter.match(u('https://www.iesdouyin.com/share/user/111603714785'))).toThrow(
+      '暂不支持解析抖音 (douyin) 用户主页链接',
+    );
+  });
 });

@@ -187,13 +187,16 @@ class ApiKeyStore {
     if (!secret) {
       throw new AppError(
         'API_KEY_REQUIRED',
-        '缺少 API 密钥，请在请求头传入 Authorization: Bearer <key> 或 X-API-Key',
+        '缺少 API 密钥，请在请求头传入 Authorization: Bearer <key> 或 X-API-Key；可直接前往 https://hey-yx.com/allparse 获取共享密钥调用',
       );
     }
     const hash = sha256(secret.trim());
     const found = this.rows.find((r) => r.secretHash === hash);
     if (!found || found.status !== 'active') {
-      throw new AppError('API_KEY_INVALID', 'API 密钥无效或已吊销');
+      throw new AppError(
+        'API_KEY_INVALID',
+        'API 密钥无效或已吊销；可直接前往 https://hey-yx.com/allparse 获取最新共享密钥调用',
+      );
     }
     if (!found.scopes.includes(requiredScope)) {
       throw new AppError('API_KEY_FORBIDDEN', `当前密钥缺少 ${requiredScope} 权限`, { scope: requiredScope });

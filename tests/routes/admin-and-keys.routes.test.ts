@@ -54,9 +54,10 @@ describe('API 密钥鉴权与管理端真实接口', () => {
       }),
     );
     expect(res.status).toBe(401);
-    const body = (await res.json()) as { success: boolean; error?: { code: string } };
+    const body = (await res.json()) as { success: boolean; error?: { code: string; message?: string } };
     expect(body.success).toBe(false);
     expect(body.error?.code).toBe('API_KEY_REQUIRED');
+    expect(body.error?.message).toContain('https://hey-yx.com/allparse');
   });
 
   test('创建密钥 → 调用 /parse 计次 → 吊销后拦截 → 查询真实任务与指标', async () => {

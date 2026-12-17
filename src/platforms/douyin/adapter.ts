@@ -21,6 +21,7 @@ const BROWSER_TIMEOUT_MS = 15_000;
 
 const AWEME_ID_RE = /\/(?:video|note|share\/video|share\/note)\/(\d{15,20})/;
 const MODAL_ID_RE = /[?&]modal_id=(\d{15,20})/;
+const USER_PROFILE_RE = /^\/(?:share\/)?user(?:\/|$)/;
 
 /** 抖音直链形态（空 Referer 可下；见 docs/research/01 §5） */
 export function buildPlayUrl(videoId: string, ratio: string): string {
@@ -177,6 +178,11 @@ export const douyinAdapter: PlatformAdapter = {
     if (m?.[1]) return { platform: 'douyin', id: m[1], kind: 'unknown', needsResolve: false };
     const modal = url.href.match(MODAL_ID_RE);
     if (modal?.[1]) return { platform: 'douyin', id: modal[1], kind: 'unknown', needsResolve: false };
+    if (USER_PROFILE_RE.test(url.pathname)) {
+      throw new AppError('INVALID_URL', '暂不支持解析抖音 (douyin) 用户主页链接，请传入具体视频或图文作品链接', {
+        url: url.href,
+      });
+    }
     return null;
   },
 
