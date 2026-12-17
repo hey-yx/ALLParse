@@ -164,4 +164,38 @@ describe('bilibili parseBilibili（真实 view/playurl fixture 回归）', () =>
       expect((e as AppError).code).toBe('UPSTREAM_CHANGED');
     }
   });
+
+  test('主链为慢速 mcdn/pcdn 时自动优选 backups 中的正规 mirror CDN', () => {
+    const r = parseBilibili({
+      via: 'api',
+      fetchedAt: FETCHED_AT,
+      channel: 'http',
+      body: {
+        view: { code: 0, data: viewVideo.data },
+        streams: [
+          {
+            page: 1,
+            cid: 1,
+            videos: [
+              {
+                id: 80,
+                width: 1920,
+                height: 1080,
+                bandwidth: 2000000,
+                base_url: 'https://xy112x19x112x1xy.mcdn.bilivideo.cn:4483/upgcxcode/slow.m4s',
+                backup_url: [
+                  'https://upos-sz-estgoss.bilivideo.com/upgcxcode/other.m4s',
+                  'https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/fast.m4s',
+                ],
+              },
+            ],
+            audios: [],
+          },
+        ],
+      },
+    });
+    const asset = r.assets[0]!;
+    expect(asset.url).toBe('https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/fast.m4s');
+    expect(asset.backups).toContain('https://xy112x19x112x1xy.mcdn.bilivideo.cn:4483/upgcxcode/slow.m4s');
+  });
 });

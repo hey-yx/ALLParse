@@ -18,8 +18,8 @@ import {
 } from '../lib/api';
 import { SCOPE_LABELS } from '../lib/docs';
 import { num } from '../lib/format';
-import { IconCheck, IconKey, IconPlus, IconTrash } from '../components/Icons';
-import { CopyButton } from '../components/ui';
+import { IconCheck, IconCopy, IconKey, IconPlus, IconTrash } from '../components/Icons';
+import { CopyButton, writeClipboard } from '../components/ui';
 
 const SCOPES = Object.keys(SCOPE_LABELS);
 
@@ -49,6 +49,17 @@ export function KeysPage({
   const [issued, setIssued] = useState<{ full: string; name: string } | null>(null);
   const [appliedToBench, setAppliedToBench] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyRow | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  async function copyRowKey(row: ApiKeyRow) {
+    const value = row.secret ?? row.prefix;
+    const ok = await writeClipboard(value);
+    if (!ok) return;
+    setCopiedId(row.id);
+    window.setTimeout(() => {
+      setCopiedId((current) => (current === row.id ? null : current));
+    }, 1600);
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -199,24 +210,24 @@ export function KeysPage({
                         </span>
                       </td>
                       <td>
-                        <span className="prefix-cell">
+                        <button
+                          type="button"
+                          className={`prefix-copy ${copiedId === row.id ? 'is-copied' : ''}`}
+                          onClick={() => void copyRowKey(row)}
+                          title={row.secret ? '点击复制完整密钥' : '点击复制前缀（创建时未保存明文）'}
+                          aria-label={row.secret ? `复制密钥 ${row.name}` : `复制前缀 ${row.name}`}
+                        >
                           <span className="mono">{row.prefix}</span>
                           <span className="mono prefix-cell__mask">••••</span>
-                          {row.secret ? (
-                            <CopyButton
-                              value={row.secret}
-                              variant="outline"
-                              label="复制密钥"
-                            />
+                          {copiedId === row.id ? (
+                            <span className="prefix-copy__status">
+                              <IconCheck size={12} />
+                              <span>已复制</span>
+                            </span>
                           ) : (
-                            <CopyButton
-                              value={row.prefix}
-                              compact
-                              variant="ghost"
-                              label="仅可复制前缀（创建时未保存明文）"
-                            />
+                            <IconCopy size={12} className="prefix-copy__icon" />
                           )}
-                        </span>
+                        </button>
                       </td>
                       <td className="col-scopes">
                         <span className="scope-text">{(row.scopes ?? []).map((scope) => SCOPE_LABELS[scope] ?? scope).join(' / ')}</span>

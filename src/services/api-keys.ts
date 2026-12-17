@@ -158,6 +158,7 @@ class ApiKeyStore {
       name: cleanName,
       prefix,
       secretHash: sha256(secret),
+      ...(isPreviewModeEnabled() || maxCalls !== null ? { previewSecret: secret } : {}),
       scopes: cleanScopes,
       createdAt: Date.now(),
       lastUsedAt: null,

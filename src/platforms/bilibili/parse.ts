@@ -61,6 +61,37 @@ function streamBackups(s: BiliStream): string[] {
   return Array.isArray(list) ? list.filter((u): u is string => typeof u === 'string') : [];
 }
 
+/** 判断是否为 B 站慢速 PCDN/MCDN 节点（单连接限速严重） */
+function isSlowBiliNode(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host.includes('.mcdn.') ||
+      host.includes('szbdyd.com') ||
+      host.includes('pcdn') ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 当主链命中慢速 PCDN/MCDN 时，从 backups 优选正规镜像 CDN（如 upos-*-mirror*） */
+function pickPreferredStreamUrls(s: BiliStream): { url: string; backups: string[] } {
+  const primary = streamUrl(s);
+  const backups = streamBackups(s);
+  if (!primary || !isSlowBiliNode(primary) || backups.length === 0) {
+    return { url: primary, backups };
+  }
+  const preferredIdx = backups.findIndex((u) => !isSlowBiliNode(u) && u.includes('upos-') && u.includes('mirror'));
+  const fallbackIdx = preferredIdx >= 0 ? preferredIdx : backups.findIndex((u) => !isSlowBiliNode(u));
+  if (fallbackIdx < 0) return { url: primary, backups };
+
+  const chosen = backups[fallbackIdx]!;
+  const reorderedBackups = [...backups.slice(0, fallbackIdx), ...backups.slice(fallbackIdx + 1), primary];
+  return { url: chosen, backups: reorderedBackups };
+}
+
 /** 清晰度档名：DASH id 120=4K, 116=1080P60, 112=1080P+, 80=1080P, 74=720P60, 64=720P, 32/16=480/360P */
 function qualityName(id: number | undefined, w?: number, h?: number): string {
   const names: Record<number, string> = {
@@ -141,10 +172,12 @@ export function parseBilibili(raw: RawPayload): ParseResult {
     const pageInfo = pages.find((p) => p.page === stream.page) ?? pages[idx];
     const dim = pageInfo?.dimension ?? viewData.dimension;
     const part = stream.part ?? pageInfo?.part;
+    const preferredVideo = pickPreferredStreamUrls(best);
+    const preferredAudio = bestAudio ? pickPreferredStreamUrls(bestAudio) : null;
 
     const asset: MediaAsset = {
       type: 'video',
-      url: streamUrl(best),
+      url: preferredVideo.url,
       width: best.width ?? dim?.width,
       height: best.height ?? dim?.height,
       durationMs: pageInfo?.duration
@@ -152,16 +185,17 @@ export function parseBilibili(raw: RawPayload): ParseResult {
         : viewData.duration
           ? viewData.duration * 1000
           : undefined,
-      backups: streamBackups(best),
+      backups: preferredVideo.backups,
       coverUrl: viewData.pic,
       variants,
     };
-    const expiries = [urlExpiry(asset.url), bestAudio ? urlExpiry(streamUrl(bestAudio)) : undefined].filter(
-      (t): t is number => t !== undefined,
-    );
+    const expiries = [
+      urlExpiry(asset.url),
+      preferredAudio?.url ? urlExpiry(preferredAudio.url) : undefined,
+    ].filter((t): t is number => t !== undefined);
     if (expiries.length > 0) asset.expiresAt = Math.min(...expiries);
-    if (bestAudio && streamUrl(bestAudio)) {
-      asset.audioUrl = streamUrl(bestAudio);
+    if (preferredAudio?.url) {
+      asset.audioUrl = preferredAudio.url;
     }
     if (isMulti && part) {
       asset.partTitle = part;

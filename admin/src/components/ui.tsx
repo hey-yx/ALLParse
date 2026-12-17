@@ -3,7 +3,7 @@ import { Button } from '@umami/react-zen';
 import { signAdminMedia } from '../lib/api';
 import { IconCheck, IconCopy } from './Icons';
 
-async function writeClipboard(value: string) {
+export async function writeClipboard(value: string) {
   try {
     await navigator.clipboard.writeText(value);
     return true;

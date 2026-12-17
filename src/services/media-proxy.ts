@@ -382,15 +382,23 @@ function assertSafeRedirectHost(rawUrl: string): URL {
   return u;
 }
 
+interface UpstreamResult {
+  response: Response;
+  finalUrl: string;
+  inheritedReferer?: string;
+  redirected: boolean;
+}
+
 /** 手动跟随 302：首跳校验白名单，后续跳转校验公网非内网域名（兼容 B 站 PCDN 边缘节点）+ 继承 Referer */
-export async function fetchUpstream(
+async function fetchUpstreamWithTarget(
   target: string,
   requestHeaders: Headers,
   method: 'GET' | 'HEAD',
   allowlist: string[],
   depth = 0,
   inheritedReferer?: string,
-): Promise<Response> {
+  signal?: AbortSignal,
+): Promise<UpstreamResult> {
   if (depth > MAX_REDIRECTS) {
     throw new AppError('UPSTREAM_ERROR', '上游重定向超过 5 跳', {
       url: target.slice(0, 120),
@@ -408,15 +416,263 @@ export async function fetchUpstream(
 
   // googlevideo 直链绑解析出口 IP：拉流与解析走同一代理（resolveProxy 同源取值），跨出口必 403
   const proxy = isIpBoundUrl(u.href) ? resolveProxy('youtube') : undefined;
-  const res = await proxiedFetch(u, { method, headers, redirect: 'manual', proxy });
+  const res = await proxiedFetch(u, { method, headers, redirect: 'manual', proxy, signal });
   if (res.status >= 300 && res.status < 400) {
     const loc = res.headers.get('location');
     await res.body?.cancel(); // 302 必须取消 body，防连接泄漏
-    if (!loc) return res;
+    if (!loc) return { response: res, finalUrl: u.href, inheritedReferer, redirected: depth > 0 };
     const nextReferer = headers.get('referer') ?? inheritedReferer;
-    return fetchUpstream(new URL(loc, u).href, requestHeaders, method, allowlist, depth + 1, nextReferer);
+    return fetchUpstreamWithTarget(
+      new URL(loc, u).href,
+      requestHeaders,
+      method,
+      allowlist,
+      depth + 1,
+      nextReferer,
+      signal,
+    );
   }
-  return res;
+  return { response: res, finalUrl: u.href, inheritedReferer, redirected: depth > 0 };
+}
+
+export async function fetchUpstream(
+  target: string,
+  requestHeaders: Headers,
+  method: 'GET' | 'HEAD',
+  allowlist: string[],
+  depth = 0,
+  inheritedReferer?: string,
+): Promise<Response> {
+  const { response } = await fetchUpstreamWithTarget(
+    target,
+    requestHeaders,
+    method,
+    allowlist,
+    depth,
+    inheritedReferer,
+  );
+  return response;
+}
+
+/** 默认分片大小：1 MiB（兼顾首帧起播速度与并发请求数） */
+const DEFAULT_CHUNK_SIZE = 1024 * 1024;
+/** 默认单文件并发分片数（可通过 MEDIA_PROXY_CHUNK_CONCURRENCY 覆盖，设为 1 可禁用分片） */
+const DEFAULT_CHUNK_CONCURRENCY = 6;
+const CHUNK_RETRY_LIMIT = 2;
+
+export function getChunkConcurrency(): number {
+  const raw = Number(process.env.MEDIA_PROXY_CHUNK_CONCURRENCY);
+  if (Number.isFinite(raw) && raw >= 1) return Math.min(16, Math.floor(raw));
+  return DEFAULT_CHUNK_CONCURRENCY;
+}
+
+interface ParsedByteRange {
+  start: number;
+  end?: number;
+}
+
+function parseRangeHeader(rangeHeader: string | null): ParsedByteRange | null {
+  if (!rangeHeader) return null;
+  const m = rangeHeader.trim().match(/^bytes=(\d+)-(\d*)$/i);
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = m[2] ? Number(m[2]) : undefined;
+  if (!Number.isSafeInteger(start) || start < 0) return null;
+  if (end !== undefined && (!Number.isSafeInteger(end) || end < start)) return null;
+  return { start, end };
+}
+
+interface ParsedContentRange {
+  start: number;
+  end: number;
+  total: number;
+}
+
+function parseContentRangeHeader(header: string | null): ParsedContentRange | null {
+  if (!header) return null;
+  const m = header.trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+)$/i);
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  const total = Number(m[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(total)) return null;
+  if (end < start || total <= end) return null;
+  return { start, end, total };
+}
+
+function buildRangeHeaders(base: Headers, start: number, end: number): Headers {
+  const h = new Headers(base);
+  h.set('range', `bytes=${start}-${end}`);
+  return h;
+}
+
+function stripConditionalForChunks(base: Headers): Headers {
+  const h = new Headers(base);
+  h.delete('if-range');
+  h.delete('if-none-match');
+  h.delete('if-modified-since');
+  return h;
+}
+
+/** 并发滑动窗口 Range 拉流：突破 B 站 PCDN 等单连接限速，同时通过固定窗口控制内存 */
+export async function fetchMediaStream(
+  target: string,
+  requestHeaders: Headers,
+  allowlist: string[],
+  opts: { chunkSize?: number; chunkConcurrency?: number } = {},
+): Promise<{ status: number; headers: Headers; body: ReadableStream<Uint8Array> | null }> {
+  const chunkSize = opts.chunkSize ?? DEFAULT_CHUNK_SIZE;
+  const chunkConcurrency = opts.chunkConcurrency ?? getChunkConcurrency();
+
+  const rawRange = requestHeaders.get('range');
+  const parsedRange = parseRangeHeader(rawRange);
+
+  // 关闭分片、复杂多段 Range、或闭合小范围探测（<= 1 片）直接走单流透传
+  const isSmallClosedRange =
+    parsedRange !== null && parsedRange.end !== undefined && parsedRange.end - parsedRange.start + 1 <= chunkSize;
+  const isComplexRange = rawRange !== null && parsedRange === null;
+  if (chunkConcurrency <= 1 || isSmallClosedRange || isComplexRange) {
+    const res = await fetchUpstream(target, requestHeaders, 'GET', allowlist);
+    return { status: res.status, headers: buildMediaResponseHeaders(res.headers), body: res.body };
+  }
+
+  const reqStart = parsedRange?.start ?? 0;
+  const reqEnd = parsedRange?.end;
+  const firstEnd = reqEnd !== undefined ? Math.min(reqEnd, reqStart + chunkSize - 1) : reqStart + chunkSize - 1;
+  const probeHeaders = buildRangeHeaders(requestHeaders, reqStart, firstEnd);
+
+  const first = await fetchUpstreamWithTarget(target, probeHeaders, 'GET', allowlist);
+  const firstRes = first.response;
+  const contentRange = parseContentRangeHeader(firstRes.headers.get('content-range'));
+
+  // 上游不支持 206 或未返回有效总长度：直接原样透传首响应（如 200 全量）
+  if (firstRes.status !== 206 || !contentRange) {
+    return {
+      status: firstRes.status,
+      headers: buildMediaResponseHeaders(firstRes.headers),
+      body: firstRes.body,
+    };
+  }
+
+  const total = contentRange.total;
+  const actualEnd = reqEnd !== undefined ? Math.min(reqEnd, total - 1) : total - 1;
+  const isFullFileFromStart = parsedRange === null && reqStart === 0 && actualEnd === total - 1;
+  const outStatus = isFullFileFromStart ? 200 : 206;
+  const outHeaders = buildMediaResponseHeaders(firstRes.headers);
+  const totalBytesToSend = Math.max(0, actualEnd - reqStart + 1);
+  outHeaders.set('content-length', String(totalBytesToSend));
+  if (outStatus === 200) {
+    outHeaders.delete('content-range');
+  } else {
+    outHeaders.set('content-range', `bytes ${reqStart}-${actualEnd}/${total}`);
+  }
+
+  // 一片已覆盖完整目标区间（文件 <= 1 片），直接流式透传首片，不发额外请求
+  if (contentRange.end >= actualEnd || !firstRes.body) {
+    return { status: outStatus, headers: outHeaders, body: firstRes.body };
+  }
+
+  // 构建后续分片表
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let pos = contentRange.end + 1; pos <= actualEnd; pos += chunkSize) {
+    ranges.push({ start: pos, end: Math.min(pos + chunkSize - 1, actualEnd) });
+  }
+
+  const chunkBaseHeaders = stripConditionalForChunks(requestHeaders);
+  const abortController = new AbortController();
+  const baseDepth = first.redirected ? 1 : 0;
+
+  async function fetchOneChunk(range: { start: number; end: number }): Promise<Uint8Array> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= CHUNK_RETRY_LIMIT; attempt += 1) {
+      if (abortController.signal.aborted) {
+        throw new DOMException('aborted', 'AbortError');
+      }
+      try {
+        const res = await fetchUpstreamWithTarget(
+          first.finalUrl,
+          buildRangeHeaders(chunkBaseHeaders, range.start, range.end),
+          'GET',
+          allowlist,
+          baseDepth,
+          first.inheritedReferer,
+          abortController.signal,
+        );
+        if (res.response.status !== 206 && res.response.status !== 200) {
+          await res.response.body?.cancel();
+          throw new AppError('UPSTREAM_ERROR', `分片拉取失败（HTTP ${res.response.status}）`);
+        }
+        const buf = new Uint8Array(await res.response.arrayBuffer());
+        return buf;
+      } catch (err) {
+        lastErr = err;
+        if (abortController.signal.aborted) throw err;
+        if (attempt < CHUNK_RETRY_LIMIT) {
+          await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  const firstBody = firstRes.body;
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const inflight = new Map<number, Promise<Uint8Array>>();
+      let nextToSchedule = 0;
+
+      const fillWindow = () => {
+        while (nextToSchedule < ranges.length && inflight.size < chunkConcurrency) {
+          const idx = nextToSchedule++;
+          const p = fetchOneChunk(ranges[idx]!);
+          // 防止未 await 前发生 unhandled rejection
+          p.catch(() => {});
+          inflight.set(idx, p);
+        }
+      };
+
+      try {
+        // 首片吐出前即开始预拉后续窗口分片，实现真正的首字节边下边并发
+        fillWindow();
+
+        const reader = firstBody.getReader();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (abortController.signal.aborted) return;
+            if (value && value.byteLength > 0) controller.enqueue(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+
+        for (let i = 0; i < ranges.length; i += 1) {
+          if (abortController.signal.aborted) return;
+          fillWindow();
+          const p = inflight.get(i)!;
+          const bytes = await p;
+          inflight.delete(i);
+          if (abortController.signal.aborted) return;
+          if (bytes.byteLength > 0) controller.enqueue(bytes);
+          fillWindow();
+        }
+
+        controller.close();
+      } catch (err) {
+        abortController.abort();
+        if (!abortController.signal.aborted || !(err instanceof DOMException && err.name === 'AbortError')) {
+          controller.error(err);
+        }
+      }
+    },
+    async cancel() {
+      abortController.abort();
+      await firstBody.cancel().catch(() => {});
+    },
+  });
+
+  return { status: outStatus, headers: outHeaders, body: stream };
 }
 
 export function buildMediaResponseHeaders(upstream: Headers): Headers {

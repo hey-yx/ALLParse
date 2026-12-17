@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { AppError } from '@/core/errors';
 import {
+  allowedHosts,
   assertSafeHost,
+  fetchMediaStream,
   fetchUpstream,
   isProxyConfigured,
   mediaConcurrency,
@@ -218,5 +220,132 @@ describe('限流', () => {
       requestIP: () => ({ address: '127.0.0.1', port: 12345 }),
     });
     expect(noProxy).toBe('127.0.0.1');
+  });
+});
+
+describe('并发 Range 分片拉流', () => {
+  test('无 Range 全量请求自动分片并发拉取并拼装为 200', async () => {
+    const data = '0123456789'; // 10 bytes
+    const rangesRequested: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      const range = h.get('range') ?? '';
+      rangesRequested.push(range);
+      const m = range.match(/^bytes=(\d+)-(\d+)$/);
+      if (!m) return new Response(data, { status: 200, headers: { 'content-type': 'video/mp4' } });
+      const s = Number(m[1]);
+      const e = Math.min(Number(m[2]), data.length - 1);
+      return new Response(data.slice(s, e + 1), {
+        status: 206,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-length': String(e - s + 1),
+          'content-range': `bytes ${s}-${e}/${data.length}`,
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const res = await fetchMediaStream(
+        'https://upos-sz-mirrorcos.bilivideo.com/v.m4s',
+        new Headers(),
+        allowedHosts(),
+        { chunkSize: 4, chunkConcurrency: 3 },
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-length')).toBe('10');
+      expect(res.headers.get('content-range')).toBeNull();
+      const text = await new Response(res.body).text();
+      expect(text).toBe(data);
+      expect(rangesRequested).toEqual(['bytes=0-3', 'bytes=4-7', 'bytes=8-9']);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test('开放式 Range (bytes=2-) 走 206 分片拉流', async () => {
+    const data = '0123456789';
+    const rangesRequested: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('range') ?? '';
+      rangesRequested.push(range);
+      const m = range.match(/^bytes=(\d+)-(\d+)$/)!;
+      const s = Number(m[1]);
+      const e = Math.min(Number(m[2]), data.length - 1);
+      return new Response(data.slice(s, e + 1), {
+        status: 206,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-length': String(e - s + 1),
+          'content-range': `bytes ${s}-${e}/${data.length}`,
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const res = await fetchMediaStream(
+        'https://upos-sz-mirrorcos.bilivideo.com/v.m4s',
+        new Headers({ range: 'bytes=2-' }),
+        allowedHosts(),
+        { chunkSize: 4, chunkConcurrency: 2 },
+      );
+      expect(res.status).toBe(206);
+      expect(res.headers.get('content-range')).toBe('bytes 2-9/10');
+      expect(res.headers.get('content-length')).toBe('8');
+      expect(await new Response(res.body).text()).toBe('23456789');
+      expect(rangesRequested).toEqual(['bytes=2-5', 'bytes=6-9']);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test('302 跳转后后续分片直连终址并支持单片重试', async () => {
+    const data = 'ABCDEFGH';
+    const calls: string[] = [];
+    let failOnce = true;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes('/entry')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://edge.cdn-node.example/final.mp4' },
+        });
+      }
+      const range = new Headers(init?.headers).get('range') ?? '';
+      if (range === 'bytes=4-7' && failOnce) {
+        failOnce = false;
+        return new Response(null, { status: 502 });
+      }
+      const m = range.match(/^bytes=(\d+)-(\d+)$/)!;
+      const s = Number(m[1]);
+      const e = Math.min(Number(m[2]), data.length - 1);
+      return new Response(data.slice(s, e + 1), {
+        status: 206,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-length': String(e - s + 1),
+          'content-range': `bytes ${s}-${e}/${data.length}`,
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const res = await fetchMediaStream(
+        'https://upos-sz-mirrorcos.bilivideo.com/entry',
+        new Headers(),
+        allowedHosts(),
+        { chunkSize: 4, chunkConcurrency: 2 },
+      );
+      expect(await new Response(res.body).text()).toBe(data);
+      // 第一跳 /entry 只走一次，后续分片（含重试）全部直连 finalUrl
+      expect(calls.filter((c) => c.includes('/entry'))).toHaveLength(1);
+      expect(calls.filter((c) => c.includes('final.mp4'))).toHaveLength(3);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

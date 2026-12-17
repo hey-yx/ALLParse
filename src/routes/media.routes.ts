@@ -4,6 +4,7 @@ import { AppError } from '@/core/errors';
 import {
   allowedHosts,
   buildMediaResponseHeaders,
+  fetchMediaStream,
   fetchUpstream,
   getMediaConcurrencyLimit,
   isProxyConfigured,
@@ -39,16 +40,22 @@ async function proxyMedia(request: Request, query: Record<string, string>): Prom
   }
 
   return mediaConcurrency.run(async () => {
-    const upstream = await fetchUpstream(verified.url, request.headers, method, allowedHosts());
-    const out = buildMediaResponseHeaders(upstream.headers);
-    if (method === 'GET') {
-      const cd = contentDisposition(query.title ?? '', out.get('content-type') ?? '');
-      if (cd) out.set('content-disposition', cd);
+    if (method === 'HEAD') {
+      const upstream = await fetchUpstream(verified.url, request.headers, 'HEAD', allowedHosts());
+      const out = buildMediaResponseHeaders(upstream.headers);
+      return new Response(null, {
+        status: upstream.status,
+        headers: out,
+      });
     }
+
+    const streamed = await fetchMediaStream(verified.url, request.headers, allowedHosts());
+    const cd = contentDisposition(query.title ?? '', streamed.headers.get('content-type') ?? '');
+    if (cd) streamed.headers.set('content-disposition', cd);
     // 交回 ReadableStream：Bun 背压（research/03 §4.3），不 await arrayBuffer
-    return new Response(method === 'HEAD' ? null : upstream.body, {
-      status: upstream.status,
-      headers: out,
+    return new Response(streamed.body, {
+      status: streamed.status,
+      headers: streamed.headers,
     });
   });
 }

@@ -12,6 +12,7 @@ import { PAGE_NAMES, track } from './lib/track';
 import { ApiPage } from './pages/ApiPage';
 import { KeysPage } from './pages/KeysPage';
 import { LoginPage } from './pages/LoginPage';
+import { WelcomeNotice } from './components/WelcomeNotice';
 import { MetricsPage } from './pages/MetricsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -220,24 +221,30 @@ export default function App() {
 
   if (authed === null) {
     return (
-      <div className="login-shell">
-        <div className="muted" style={{ fontSize: 13 }}>验证会话中…</div>
-      </div>
+      <>
+        <div className="login-shell">
+          <div className="muted" style={{ fontSize: 13 }}>验证会话中…</div>
+        </div>
+        <WelcomeNotice />
+      </>
     );
   }
 
   if (!authed) {
     return (
-      <LoginPage
-        theme={theme}
-        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-        onSuccess={(nextSession) => {
-          setAdminUser(nextSession.username);
-          setSession(nextSession);
-          setAuthed(true);
-          void refreshBackend();
-        }}
-      />
+      <>
+        <LoginPage
+          theme={theme}
+          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onSuccess={(nextSession) => {
+            setAdminUser(nextSession.username);
+            setSession(nextSession);
+            setAuthed(true);
+            void refreshBackend();
+          }}
+        />
+        <WelcomeNotice />
+      </>
     );
   }
 
@@ -487,6 +494,7 @@ export default function App() {
           );
         })}
       </nav>
+      <WelcomeNotice />
     </div>
   );
 }
