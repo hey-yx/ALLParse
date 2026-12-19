@@ -1,7 +1,12 @@
 import type { ParseResult } from '@/types/platform';
 import { AppError } from '@/core/errors';
 import { recordParseRetry } from '@/infra/metrics';
-import { rotateProxy } from '@/infra/proxy';
+import {
+  TRANSIENT_COOLDOWN_MS,
+  hasDynamicProxy,
+  invalidateDynamicProxy,
+  rotateProxy,
+} from '@/infra/proxy';
 import { recordHttpRiskControl, recordHttpSuccess } from '@/infra/channel-policy';
 import { dispatch, matchAdapter } from '@/platforms/registry';
 import { cacheKey, parseCache } from '@/services/cache';
@@ -19,10 +24,23 @@ const RETRYABLE_CODES = new Set(['UPSTREAM_TIMEOUT', 'UPSTREAM_ERROR']);
 /** 退避节奏（毫秒）：第 1 次重试前 500ms，第 2 次 1s（当前上限 1 次，留作节奏定义） */
 const RETRY_BACKOFF_MS = [500, 1000];
 
+/** 单次解析里动态提取代理最多轮换次数（避免把整段预算耗在抽盲盒上） */
+const MAX_DYNAMIC_ROTATIONS = 2;
+
+function isInnerTimeout(err: unknown, outerSignal: AbortSignal): boolean {
+  return (
+    !outerSignal.aborted &&
+    err instanceof Error &&
+    (err.name === 'TimeoutError' || err.name === 'AbortError')
+  );
+}
+
 /**
- * adapter.fetch + 出口池换出口：平台按 IP 限流/风控（RATE_LIMITED / RISK_CONTROL）时，
- * 把当前出口打入冷却，换池里下一个健康出口立即重打；换光了抛最后一次的错。
- * 没配代理或池里只有一个出口时直接抛（与旧行为一致）。
+ * adapter.fetch + 出口池换出口（全平台通用）：
+ * - 平台按 IP 限流/风控（RATE_LIMITED / RISK_CONTROL）：当前出口长冷却（10m），换池里下一个健康出口重打；
+ * - 出口超时或网络错误（UPSTREAM_TIMEOUT / UPSTREAM_ERROR / 内层 TimeoutError）：当前出口短冷却（2m），
+ *   或失效动态代理缓存，换新出口立即重打；
+ * - 没配代理或池里只有一个出口时直接抛（交给上层原有瞬态重试/报错逻辑）。
  */
 async function fetchWithEgress(
   adapter: PlatformAdapter,
@@ -30,17 +48,44 @@ async function fetchWithEgress(
   url: URL,
   ctx: FetchCtx,
 ): Promise<RawPayload> {
+  let dynamicRotations = 0;
   for (;;) {
     try {
       return await adapter.fetch(input, url, ctx);
     } catch (err) {
+      if (ctx.signal.aborted) throw err;
       const ipBlocked =
         err instanceof AppError && (err.code === 'RATE_LIMITED' || err.code === 'RISK_CONTROL');
-      if (!ipBlocked || !ctx.proxyUrl || ctx.signal.aborted) throw err;
-      const next = rotateProxy(adapter.platform, ctx.proxyUrl);
-      if (!next) throw err;
-      ctx.logger.warn('egress blocked, rotating proxy', { platform: adapter.platform, code: err.code });
-      ctx = { ...ctx, proxyUrl: next };
+      const netOrTimeout =
+        (err instanceof AppError && (err.code === 'UPSTREAM_TIMEOUT' || err.code === 'UPSTREAM_ERROR')) ||
+        isInnerTimeout(err, ctx.signal);
+      if (!ipBlocked && !netOrTimeout) throw err;
+
+      if (ctx.proxyUrl) {
+        const cooldownMs = ipBlocked ? undefined : TRANSIENT_COOLDOWN_MS;
+        const next = rotateProxy(adapter.platform, ctx.proxyUrl, Date.now(), cooldownMs);
+        if (!next) throw err;
+        ctx.logger.warn('egress failed, rotating proxy', {
+          platform: adapter.platform,
+          code: err instanceof AppError ? err.code : 'TIMEOUT',
+          reason: ipBlocked ? 'blocked' : 'timeout_or_error',
+        });
+        ctx = { ...ctx, proxyUrl: next };
+        continue;
+      }
+
+      if (hasDynamicProxy(adapter.platform) && dynamicRotations < MAX_DYNAMIC_ROTATIONS) {
+        dynamicRotations += 1;
+        invalidateDynamicProxy(adapter.platform);
+        ctx.logger.warn('dynamic egress failed, invalidating and retrying', {
+          platform: adapter.platform,
+          code: err instanceof AppError ? err.code : 'TIMEOUT',
+          attempt: dynamicRotations,
+        });
+        continue;
+      }
+
+      throw err;
     }
   }
 }

@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { AppError } from '@/core/errors';
 
 const CHALLENGE_TTL_SEC = 300;
@@ -52,6 +52,36 @@ function sha256(val: string): Buffer {
 
 function safeEqualText(a: string, b: string): boolean {
   return timingSafeEqual(sha256(a), sha256(b));
+}
+
+const SCRYPT_PREFIX = 'scrypt:';
+const SCRYPT_KEY_LEN = 32;
+
+/** 生成 scrypt 哈希串（格式 scrypt:<saltHex>:<hashHex>，不含 $ 避免 .env/compose 插值） */
+export function hashAdminPassword(plain: string): string {
+  const salt = randomBytes(16).toString('hex');
+  const hash = scryptSync(plain, salt, SCRYPT_KEY_LEN).toString('hex');
+  return `${SCRYPT_PREFIX}${salt}:${hash}`;
+}
+
+/** 校验管理台密码：支持 scrypt:<saltHex>:<hashHex> 哈希串，同时兼容旧明文配置 */
+export function verifyConfiguredSecret(input: string, configured: string): boolean {
+  if (configured.startsWith(SCRYPT_PREFIX)) {
+    const rest = configured.slice(SCRYPT_PREFIX.length);
+    const parts = rest.split(':');
+    const salt = parts[0];
+    const hashHex = parts[1];
+    if (parts.length !== 2 || !salt || !hashHex || !/^[0-9a-f]+$/i.test(hashHex)) return false;
+    try {
+      const expected = Buffer.from(hashHex, 'hex');
+      if (expected.length !== SCRYPT_KEY_LEN) return false;
+      const actual = scryptSync(input, salt, SCRYPT_KEY_LEN);
+      return timingSafeEqual(actual, expected);
+    } catch {
+      return false;
+    }
+  }
+  return safeEqualText(input, configured);
 }
 
 function cleanupExpired(): void {
@@ -236,7 +266,7 @@ export async function loginAdmin(
   }
 
   const okUser = safeEqualText(input.username.trim(), configuredUsername());
-  const okPass = safeEqualText(input.password, configuredPassword());
+  const okPass = verifyConfiguredSecret(input.password, configuredPassword());
   if (!okUser || !okPass) {
     checkAndRecordLoginRate(ip, true);
     throw new AppError('API_KEY_INVALID', '账号或密码错误');
@@ -271,7 +301,7 @@ export function unlockFullMode(
   if (!unlockPass) {
     throw new AppError('API_KEY_FORBIDDEN', '服务端未配置 ADMIN_UNLOCK_PASSWORD，无法解锁完整模式');
   }
-  if (!safeEqualText(password, unlockPass)) {
+  if (!verifyConfiguredSecret(password, unlockPass)) {
     checkAndRecordLoginRate(ip, true);
     throw new AppError('API_KEY_INVALID', '非预览模式密码错误');
   }
@@ -374,6 +404,7 @@ export function isAdminAuthRequired(): boolean {
   const env = (process.env.REQUIRE_ADMIN_AUTH ?? '').trim().toLowerCase();
   if (env === 'true' || env === '1') return true;
   if (env === 'false' || env === '0') return false;
+  if (isPreviewModeEnabled()) return false;
   return process.env.NODE_ENV !== 'test';
 }
 

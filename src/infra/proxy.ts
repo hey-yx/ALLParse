@@ -15,6 +15,8 @@ import { settingsStore } from '@/infra/settings';
 
 /** 出口被限流/风控后的冷却时间：IG 这类按 IP 软封通常几分钟到几十分钟 */
 const COOLDOWN_MS = 10 * 60_000;
+/** 出口因超时/网络错误被轮换后的短冷却时间：避开当下坏节点但不长期封杀 */
+export const TRANSIENT_COOLDOWN_MS = 2 * 60_000;
 
 /** 代理串 → 冷却截止时间（ms）。进程级状态：冷却是对「出口 IP 的名声」的记忆，不绑平台 */
 const cooling = new Map<string, number>();
@@ -33,10 +35,20 @@ export function resolveProxy(platform: Platform, now = Date.now()): string | und
   return pool.find((p) => healthy(p, now)) ?? pool[0];
 }
 
-/** 标记 failed 出口被限流并进入冷却，返回池里另一个健康出口；没有可换的返回 undefined */
-export function rotateProxy(platform: Platform, failed: string, now = Date.now()): string | undefined {
-  cooling.set(failed, now + COOLDOWN_MS);
+/** 标记 failed 出口进入冷却，返回池里另一个健康出口；没有可换的返回 undefined */
+export function rotateProxy(
+  platform: Platform,
+  failed: string,
+  now = Date.now(),
+  cooldownMs = COOLDOWN_MS,
+): string | undefined {
+  cooling.set(failed, now + cooldownMs);
   return proxyPool(platform).find((p) => p !== failed && healthy(p, now));
+}
+
+/** 该平台是否配置了动态提取代理 API（如快代理私密 IP） */
+export function hasDynamicProxy(platform: Platform): boolean {
+  return Boolean(settingsStore.getDynamicProxyConfig(platform).apiUrl);
 }
 
 /** 测试用：清空冷却记忆 */

@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
-import { proxyPool, resetEgressForTests, resolveProxy, rotateProxy } from '@/infra/proxy';
+import {
+  TRANSIENT_COOLDOWN_MS,
+  proxyPool,
+  resetEgressForTests,
+  resolveProxy,
+  rotateProxy,
+} from '@/infra/proxy';
 import { parseUrl } from '@/services/parse.service';
 import { parseCache } from '@/services/cache';
 import { metrics } from '@/infra/metrics';
@@ -8,8 +14,11 @@ import { resetChannelPolicyForTests } from '@/infra/channel-policy';
 import { AppError } from '@/core/errors';
 import { register } from '@/platforms/registry';
 import { instagramAdapter } from '@/platforms/instagram/adapter';
+import { xhsAdapter } from '@/platforms/xhs/adapter';
 import type { FetchCtx } from '@/types/platform';
 import reelFixture from '../fixtures/instagram/graphql-reel.json';
+
+const xhsVideoHtml = await Bun.file('tests/fixtures/xhs/note-video.html').text();
 
 /** 出口池：多代理逗号分隔；平台按 IP 限流时冷却当前出口并自动换下一个 */
 
@@ -18,6 +27,7 @@ const B = 'http://proxy-b:2';
 const C = 'http://proxy-c:3';
 const realFetch = globalThis.fetch;
 register(instagramAdapter);
+register(xhsAdapter);
 
 beforeEach(() => {
   delete process.env.PROXY_INSTAGRAM;
@@ -30,7 +40,9 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.PROXY_INSTAGRAM;
+  delete process.env.PROXY_XHS_API;
   delete process.env.HTTPS_PROXY;
+  resetEgressForTests();
 });
 
 describe('proxy 出口池', () => {
@@ -128,5 +140,73 @@ describe('parseUrl 换出口重试', () => {
       expect((e as AppError).code).toBe('RATE_LIMITED');
     }
     expect(used).toEqual([A]);
+  });
+
+  test('出口 A 超时/网络错误 → 短冷却 2m，立即换 B 成功', async () => {
+    process.env.PROXY_INSTAGRAM = `${A},${B}`;
+    const used: string[] = [];
+    globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit & { proxy?: string }) => {
+      const url = String(req instanceof Request ? req.url : req);
+      if (url === 'https://www.instagram.com/') {
+        return new Response('', { status: 200, headers: [['set-cookie', 'csrftoken=t; Path=/']] });
+      }
+      if (url.includes('/embed/')) {
+        throw new DOMException('embed timeout', 'TimeoutError');
+      }
+      used.push(init?.proxy ?? '');
+      if (init?.proxy === A) {
+        throw new DOMException('attempt timeout', 'TimeoutError');
+      }
+      return new Response(JSON.stringify(reelFixture), { status: 200 });
+    }) as typeof fetch;
+
+    const { result } = await parseUrl(
+      'https://www.instagram.com/reel/CegressTimeout/',
+      makeCtx(resolveProxy('instagram')),
+    );
+    expect(result.platform).toBe('instagram');
+    expect(used).toEqual([A, B]);
+    // A 在短冷却期内不会被选中
+    expect(resolveProxy('instagram')).toBe(B);
+    // 超过 2m 短冷却后 A 自动恢复（不必等 10m）
+    expect(resolveProxy('instagram', Date.now() + TRANSIENT_COOLDOWN_MS + 1_000)).toBe(A);
+  });
+
+  test('rotate 支持自定义短冷却时间（TRANSIENT_COOLDOWN_MS）', () => {
+    process.env.PROXY_INSTAGRAM = `${A},${B}`;
+    const t = 2_000_000;
+    expect(rotateProxy('instagram', A, t, TRANSIENT_COOLDOWN_MS)).toBe(B);
+    expect(resolveProxy('instagram', t + TRANSIENT_COOLDOWN_MS - 1)).toBe(B);
+    expect(resolveProxy('instagram', t + TRANSIENT_COOLDOWN_MS + 1)).toBe(A);
+  });
+
+  test('动态代理超时/网络错误 → 失效缓存并拉新 IP 重试成功（XHS）', async () => {
+    process.env.PROXY_XHS_API = 'http://dynamic.test/get';
+    let apiCalls = 0;
+    const usedProxies: string[] = [];
+    globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit & { proxy?: string }) => {
+      const url = String(req instanceof Request ? req.url : req);
+      if (url === 'http://dynamic.test/get') {
+        apiCalls += 1;
+        return new Response(apiCalls === 1 ? '1.1.1.1:8080' : '2.2.2.2:8080', { status: 200 });
+      }
+      usedProxies.push(init?.proxy ?? '');
+      if (init?.proxy === 'http://1.1.1.1:8080') {
+        throw new DOMException('attempt timeout', 'TimeoutError');
+      }
+      return new Response(xhsVideoHtml, { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const { result } = await parseUrl(
+        'https://www.xiaohongshu.com/explore/6aa0343c00000000270173b7?xsec_token=tok',
+        makeCtx(undefined),
+      );
+      expect(result.platform).toBe('xhs');
+      expect(apiCalls).toBe(2);
+      expect(usedProxies).toEqual(['http://1.1.1.1:8080', 'http://2.2.2.2:8080']);
+    } finally {
+      delete process.env.PROXY_XHS_API;
+    }
   });
 });

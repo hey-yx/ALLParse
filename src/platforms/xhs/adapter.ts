@@ -24,11 +24,16 @@ const BROWSER_HEADERS: Record<string, string> = {
   'accept-encoding': 'gzip, deflate, br',
 };
 
-/** HTTP 通道单跳超时（实测单次 0.2–0.5s；总耗时仍受 ctx.signal 15s 兜底） */
+/** HTTP 通道单次尝试超时：实测正常 0.2–0.8s；设 5s 给慢节点留余量，超时立即让出预算给换 IP 重试 */
+const HTTP_ATTEMPT_TIMEOUT_MS = 5_000;
 const BROWSER_TIMEOUT_MS = 12_000;
 /** 登录墙重试上限：无动态代理时换连接重试 1 次；配了动态代理池时换出口 IP 最多重试 2 次 */
 const LOGINWALL_RETRIES = 1;
 const DYNAMIC_PROXY_LOGINWALL_RETRIES = 2;
+
+function attemptSignal(outer: AbortSignal): AbortSignal {
+  return AbortSignal.any([outer, AbortSignal.timeout(HTTP_ATTEMPT_TIMEOUT_MS)]);
+}
 
 /** fetch 注入点：离线单测换假通道（真通道 = proxiedFetch + Chrome TLS 指纹伪装） */
 export type XhsFetchClient = (url: string, init: RequestInit) => Promise<Response>;
@@ -70,22 +75,27 @@ async function fetchViaHttp(
   const maxRetries = !ctx.proxyUrl && hasDynamicProxy ? DYNAMIC_PROXY_LOGINWALL_RETRIES : LOGINWALL_RETRIES;
   for (;;) {
     let res: Response;
+    const reqSignal = attemptSignal(ctx.signal);
     try {
       res = activeProxy
         ? await proxiedFetch(target, {
             redirect: 'manual',
             headers: BROWSER_HEADERS,
-            signal: ctx.signal,
+            signal: reqSignal,
             proxy: activeProxy,
           })
         : await client(target, {
             redirect: 'manual',
             headers: BROWSER_HEADERS,
-            signal: ctx.signal,
+            signal: reqSignal,
           });
     } catch (err) {
-      // 网络层失败归一成 UPSTREAM_TIMEOUT（parse.service 据此重试）；请求被取消则原样上抛
+      // 只有外层总超时（ctx.signal）才原样上抛；单次尝试超时/网络失败时先失效动态代理再抛 UPSTREAM_TIMEOUT，
+      // 交由 parse.service 的 fetchWithEgress 统一换新 IP 重试
       if (ctx.signal.aborted) throw err;
+      if (!ctx.proxyUrl && hasDynamicProxy) {
+        invalidateDynamicProxy('xhs');
+      }
       throw new AppError('UPSTREAM_TIMEOUT', '小红书接口网络错误或超时', { err: String(err).slice(0, 120) });
     }
     if (res.status < 200 || res.status >= 300) {
@@ -194,10 +204,10 @@ export const xhsAdapter: PlatformAdapter = {
       res = await client(url.href, {
         redirect: 'manual',
         headers: BROWSER_HEADERS,
-        signal: ctx.signal,
+        signal: attemptSignal(ctx.signal),
       });
     } catch (err) {
-      // 同 fetchViaHttp：网络层失败归一 UPSTREAM_TIMEOUT，取消原样上抛
+      // 同 fetchViaHttp：网络层失败/单次超时归一 UPSTREAM_TIMEOUT，外层取消原样上抛
       if (ctx.signal.aborted) throw err;
       throw new AppError('UPSTREAM_TIMEOUT', '小红书短链展开网络错误或超时', {
         err: String(err).slice(0, 120),
