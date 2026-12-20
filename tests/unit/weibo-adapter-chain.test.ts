@@ -341,6 +341,18 @@ describe('weibo component 降级与错误映射', () => {
     );
   });
 
+  test('component 返回 Component_Play_Playinfo: null（已删除/失效视频）→ CONTENT_NOT_FOUND', async () => {
+    stubWeibo((call) => {
+      if (call.kind === 'gen') return new Response(GEN_JSONP, { status: 200 });
+      if (call.kind === 'incarnate') return incarnateOk();
+      return ok({ code: '100000', msg: 'succ', data: { Component_Play_Playinfo: null } });
+    });
+    await expectAppError(
+      weiboAdapter.fetch(input(FID), new URL(`https://video.weibo.com/show?fid=${FID}`), makeCtx()),
+      'CONTENT_NOT_FOUND',
+    );
+  });
+
   test('component 未返回 mid → UPSTREAM_CHANGED', async () => {
     stubWeibo((call) => {
       if (call.kind === 'gen') return new Response(GEN_JSONP, { status: 200 });

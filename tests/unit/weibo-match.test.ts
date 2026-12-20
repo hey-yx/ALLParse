@@ -37,12 +37,17 @@ describe('weibo match（纯函数）', () => {
     expect(m?.kind).toBe('video');
   });
 
-  test('视频直链页数字 fid + /tv/show/<fid> 形态', () => {
+  test('视频直链页数字 fid + /tv/show/<fid> 与 h5.video.weibo.com/show/<fid> 形态', () => {
     const m1 = weiboAdapter.match(u('https://video.weibo.com/show?fid=1034:5339930738753551'));
     expect(m1?.id).toBe('1034:5339930738753551');
     const m2 = weiboAdapter.match(u('https://weibo.com/tv/show/1034:5339930738753551'));
     expect(m2?.id).toBe('1034:5339930738753551');
     expect(m2?.kind).toBe('video');
+    const m3 = weiboAdapter.match(u('https://h5.video.weibo.com/show/1034:4284252599322500'));
+    expect(m3?.platform).toBe('weibo');
+    expect(m3?.id).toBe('1034:4284252599322500');
+    expect(m3?.kind).toBe('video');
+    expect(m3?.needsResolve).toBe(false);
   });
 
   test('t.cn 短链 → needsResolve', () => {

@@ -167,11 +167,13 @@ export const weiboAdapter: PlatformAdapter = {
       if (!m?.[1]) return null;
       return { platform: 'weibo', id: m[1], kind: 'unknown', needsResolve: true };
     }
-    // 视频直链页：video.weibo.com/show?fid=1034:<id> 或 weibo.com/tv/show/<fid>
+    // 视频直链页：video.weibo.com/show?fid=1034:<id>、h5.video.weibo.com/show/<fid> 或 weibo.com/tv/show/<fid>
     const fid =
       url.hostname === 'video.weibo.com' && url.pathname === '/show'
         ? url.searchParams.get('fid')
-        : (url.pathname.match(/^\/tv\/show\/([^/?#]+)/)?.[1] ?? null);
+        : url.hostname === 'h5.video.weibo.com'
+          ? (url.pathname.match(/^\/show\/([^/?#]+)/)?.[1] ?? null)
+          : (url.pathname.match(/^\/tv\/show\/([^/?#]+)/)?.[1] ?? null);
     if (fid && FID_RE.test(fid)) {
       return { platform: 'weibo', id: fid, kind: 'video', needsResolve: false };
     }
@@ -213,6 +215,10 @@ export const weiboAdapter: PlatformAdapter = {
       // fid 通道：component（cookie）换 mid，同时带走多档 urls（比 show 更全，实测 1080P 档）
       const cookie = await guestCookie(ctx);
       component = await requestComponent(input.id, cookie, ctx);
+      // 已删除/失效视频微博仍返回 code=100000，但 Component_Play_Playinfo 为 null（2026-12-20 实测）
+      if (component?.data?.Component_Play_Playinfo === null) {
+        throw new AppError('CONTENT_NOT_FOUND', '微博视频不存在或已删除', { fid: input.id });
+      }
       showId = String(component?.data?.Component_Play_Playinfo?.mid ?? '');
       if (!showId) {
         throw new AppError('UPSTREAM_CHANGED', '微博 component 未返回 mid', { fid: input.id });
