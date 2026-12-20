@@ -327,14 +327,16 @@ export default function App() {
             {theme === 'dark' ? <IconSun size={14} /> : <IconMoon size={14} />}
           </button>
 
-          <button
-            className="rail-theme"
-            onClick={() => void handleLogout()}
-            aria-label={`退出登录 (${adminUser})`}
-            title={`退出登录 (${adminUser})`}
-          >
-            <IconLogout size={14} />
-          </button>
+          {session?.authRequired !== false && (
+            <button
+              className="rail-theme"
+              onClick={() => void handleLogout()}
+              aria-label={`退出登录 (${adminUser})`}
+              title={`退出登录 (${adminUser})`}
+            >
+              <IconLogout size={14} />
+            </button>
+          )}
         </div>
       </aside>
 
@@ -374,14 +376,16 @@ export default function App() {
             >
               {theme === 'dark' ? <IconSun size={14} /> : <IconMoon size={14} />}
             </button>
-            <button
-              className="rail-theme"
-              onClick={() => void handleLogout()}
-              aria-label={`退出登录 (${adminUser})`}
-              title={`退出登录 (${adminUser})`}
-            >
-              <IconLogout size={14} />
-            </button>
+            {session?.authRequired !== false && (
+              <button
+                className="rail-theme"
+                onClick={() => void handleLogout()}
+                aria-label={`退出登录 (${adminUser})`}
+                title={`退出登录 (${adminUser})`}
+              >
+                <IconLogout size={14} />
+              </button>
+            )}
           </div>
         </header>
 

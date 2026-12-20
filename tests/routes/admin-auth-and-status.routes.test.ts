@@ -281,6 +281,56 @@ describe('管理台图形验证码认证、安全头与 Gatus 状态拨测', () 
     expect(lockBody.data.previewMode).toBe(true);
   });
 
+  test('PREVIEW_MODE=true 且未强制 REQUIRE_ADMIN_AUTH 时免登录直进预览，仍可凭解锁密码切换完整模式', async () => {
+    delete process.env.REQUIRE_ADMIN_AUTH;
+    process.env.PREVIEW_MODE = 'true';
+    process.env.ADMIN_UNLOCK_PASSWORD = 'super-secret-unlock';
+
+    // 无需登录即可读取 /admin/me，进入只读预览模式
+    const meRes = await app.handle(new Request('http://localhost/admin/me'));
+    expect(meRes.status).toBe(200);
+    const meBody = (await meRes.json()) as {
+      data: { mode: string; previewMode: boolean; authRequired: boolean; canUnlock: boolean };
+    };
+    expect(meBody.data.mode).toBe('preview');
+    expect(meBody.data.previewMode).toBe(true);
+    expect(meBody.data.authRequired).toBe(false);
+    expect(meBody.data.canUnlock).toBe(true);
+
+    // 写操作依然拦截
+    const createKeyRes = await app.handle(
+      new Request('http://localhost/admin/keys', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'anon-preview-try', scopes: ['parse:read'] }),
+      }),
+    );
+    expect(createKeyRes.status).toBe(403);
+
+    // 免登录状态下直接解锁完整模式
+    const unlockRes = await app.handle(
+      new Request('http://localhost/admin/unlock', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '10.8.0.5' },
+        body: JSON.stringify({ password: 'super-secret-unlock' }),
+      }),
+    );
+    expect(unlockRes.status).toBe(200);
+    const unlockBody = (await unlockRes.json()) as {
+      data: { token: string; mode: string; previewMode: boolean };
+    };
+    expect(unlockBody.data.mode).toBe('full');
+    expect(unlockBody.data.previewMode).toBe(false);
+
+    // 携带解锁后的 token，/admin/me 与写操作均恢复完整权限
+    const fullHeaders = { authorization: `Bearer ${unlockBody.data.token}` };
+    const fullMeRes = await app.handle(new Request('http://localhost/admin/me', { headers: fullHeaders }));
+    expect(fullMeRes.status).toBe(200);
+    const fullMeBody = (await fullMeRes.json()) as { data: { mode: string; previewMode: boolean } };
+    expect(fullMeBody.data.mode).toBe('full');
+    expect(fullMeBody.data.previewMode).toBe(false);
+  });
+
   test('APP_VERSION 环境变量覆盖 / 与 /ready 版本号', async () => {
     process.env.APP_VERSION = 'v2.1.0';
     const rootRes = await app.handle(new Request('http://localhost/'));

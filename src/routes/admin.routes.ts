@@ -23,6 +23,14 @@ import { publicBaseUrl } from '@/routes/parse.routes';
 import { clientIp } from '@/services/limiter';
 
 function requireAdmin(request: Request): AdminSession {
+  const token = extractAdminToken(request);
+  if (token) {
+    try {
+      return verifyAdminToken(token);
+    } catch (err) {
+      if (isAdminAuthRequired()) throw err;
+    }
+  }
   if (!isAdminAuthRequired()) {
     return {
       username: 'admin',
@@ -30,7 +38,7 @@ function requireAdmin(request: Request): AdminSession {
       mode: isPreviewModeEnabled() ? 'preview' : 'full',
     };
   }
-  return verifyAdminToken(extractAdminToken(request));
+  return verifyAdminToken(token);
 }
 
 function requireFullAdmin(request: Request): AdminSession {
@@ -72,6 +80,7 @@ export const adminRoutes = new Elysia({ prefix: '/admin' })
       previewMode: session.mode === 'preview',
       canUnlock: isUnlockConfigured(),
       previewEnvEnabled: isPreviewModeEnabled(),
+      authRequired: isAdminAuthRequired(),
     });
   })
   .post(

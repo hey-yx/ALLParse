@@ -292,6 +292,7 @@ export interface AdminMe {
   previewMode: boolean;
   canUnlock: boolean;
   previewEnvEnabled?: boolean;
+  authRequired?: boolean;
 }
 
 export interface AdminCaptcha {
