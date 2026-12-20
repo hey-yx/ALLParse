@@ -4,6 +4,10 @@ import { fetchTasks, type ParseTask, type TaskState } from '../lib/api';
 import { IconAlert, IconCheck, IconCopy, IconPlay, IconRefresh } from '../components/Icons';
 import { ProxiedImage, ProxiedVideo } from '../components/ui';
 
+const INITIAL_LIMIT = 50;
+const LIMIT_STEP = 50;
+const MAX_LIMIT = 500;
+
 const STATE_LABEL: Record<TaskState, string> = {
   cached: '缓存命中',
   ok: '解析成功',
@@ -34,7 +38,9 @@ function extractAssets(response: unknown): TaskAsset[] {
 
 export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
   const [tasks, setTasks] = useState<ParseTask[]>([]);
+  const [limit, setLimit] = useState(INITIAL_LIMIT);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [onlyErrors, setOnlyErrors] = useState(false);
@@ -42,23 +48,28 @@ export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
   const [assetIndex, setAssetIndex] = useState(0);
   const [mediaFailed, setMediaFailed] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (nextLimit: number, append = false) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setLoadError('');
     try {
-      const next = await fetchTasks(50);
+      const next = await fetchTasks(nextLimit);
       setTasks(next);
+      setLimit(nextLimit);
       setSelectedId((prev) => (prev && next.some((item) => item.id === prev) ? prev : next[0]?.id ?? ''));
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : '加载解析记录失败');
     } finally {
-      setLoading(false);
+      if (append) setLoadingMore(false);
+      else setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load();
+    void load(INITIAL_LIMIT);
   }, [load]);
+
+  const hasMore = tasks.length >= limit && limit < MAX_LIMIT;
 
   const errorCount = tasks.filter((task) => task.state === 'error').length;
   const visibleTasks = onlyErrors ? tasks.filter((task) => task.state === 'error') : tasks;
@@ -89,7 +100,12 @@ export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
 
   function handleRefresh() {
     onRefresh();
-    void load();
+    void load(limit);
+  }
+
+  function handleLoadMore() {
+    if (loadingMore || !hasMore) return;
+    void load(Math.min(limit + LIMIT_STEP, MAX_LIMIT), true);
   }
 
   return (
@@ -147,6 +163,19 @@ export function OverviewPage({ onRefresh }: { onRefresh: () => void }) {
                 </button>
               ))
             )}
+            {!loading && !loadError && tasks.length > 0 && hasMore ? (
+              <div className="queue-more">
+                <Button variant="ghost" size="xs" onClick={handleLoadMore} disabled={loadingMore}>
+                  {loadingMore ? '加载中…' : `加载更多（当前 ${tasks.length} 条）`}
+                </Button>
+              </div>
+            ) : !loading && !loadError && tasks.length > INITIAL_LIMIT ? (
+              <div className="queue-more muted">
+                {limit >= MAX_LIMIT && tasks.length >= MAX_LIMIT
+                  ? `已显示最近 ${tasks.length} 条（上限 ${MAX_LIMIT}）`
+                  : `已显示全部 ${tasks.length} 条记录`}
+              </div>
+            ) : null}
           </div>
         </section>
 

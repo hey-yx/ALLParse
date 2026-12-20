@@ -684,6 +684,14 @@ button:active:not(:disabled) {
   color: var(--text-muted);
 }
 
+.queue-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px;
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .detail-empty {
   display: flex;
   flex-direction: column;
