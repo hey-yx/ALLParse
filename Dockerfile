@@ -24,7 +24,7 @@ FROM alpine:3.22
 # apk 走国内镜像（dl-cdn 实测 14KB/s，构建 --build-arg ALPINE_MIRROR= 可换回官方源）
 ARG ALPINE_MIRROR=mirrors.aliyun.com
 ARG WITH_CHROMIUM=false
-ARG APP_VERSION=1.0.10
+ARG APP_VERSION=1.0.11
 LABEL org.opencontainers.image.title="ALLParse" \
       org.opencontainers.image.version="${APP_VERSION}"
 RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories \
