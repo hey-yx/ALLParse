@@ -143,6 +143,11 @@ class HistoryStore {
     envelope: unknown,
   ): void {
     this.ensureLoaded();
+    // 同一链接后续重试成功：清理此前该链接的错误记录，避免历史里残留已恢复的噪音（全平台通用）
+    const normalizedUrl = url.trim();
+    if (normalizedUrl) {
+      this.entries = this.entries.filter((e) => !(e.state === 'error' && e.url.trim() === normalizedUrl));
+    }
     const first = result.assets[0];
     const entry: ParseTaskRecord = {
       id,
