@@ -51,6 +51,7 @@ async function fetchGuestTicket(ctx: FetchCtx): Promise<GuestTicket> {
     },
     body: new URLSearchParams({ cb: 'gen_callback', fp }).toString(),
     redirect: 'manual',
+    proxy: ctx.proxyUrl,
     signal: ctx.signal,
   });
   const genText = await genRes.text();
@@ -64,6 +65,7 @@ async function fetchGuestTicket(ctx: FetchCtx): Promise<GuestTicket> {
     {
       headers: { 'User-Agent': WEIBO_UA, Referer: 'https://passport.weibo.com/visitor/visitor' },
       redirect: 'manual',
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     },
   );
@@ -119,6 +121,7 @@ async function requestShow(id: string, ctx: FetchCtx): Promise<WeiboShowPayload>
       'X-Requested-With': 'XMLHttpRequest',
     },
     redirect: 'manual',
+    proxy: ctx.proxyUrl,
     signal: ctx.signal,
   });
   const text = await res.text();
@@ -198,6 +201,7 @@ export const weiboAdapter: PlatformAdapter = {
       method: 'GET',
       redirect: 'manual',
       headers: { 'User-Agent': WEIBO_UA },
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
     await res.body?.cancel();
@@ -247,7 +251,7 @@ async function requestComponent(
     data: JSON.stringify({ Component_Play_Playinfo: { oid: fid } }),
   }).toString();
   const doRequest = (ck: string) =>
-    fetch(`${COMPONENT_URL}?page=${encodeURIComponent(`/tv/show/${fid}`)}`, {
+    proxiedFetch(`${COMPONENT_URL}?page=${encodeURIComponent(`/tv/show/${fid}`)}`, {
       method: 'POST',
       headers: {
         'User-Agent': WEIBO_UA,
@@ -257,6 +261,7 @@ async function requestComponent(
       },
       body,
       redirect: 'manual',
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
   let res = await doRequest(cookie);

@@ -81,6 +81,7 @@ export async function proxiedFetch(url: string | URL, init: ProxyFetchInit = {})
     if (e instanceof Error && (e.name === 'AbortError' || e.name === 'TimeoutError')) throw e;
     throw new AppError('UPSTREAM_ERROR', '上游请求网络失败（可重试）', {
       cause: e instanceof Error ? e.message : String(e),
+      err: String(e),
     });
   }
 }

@@ -209,10 +209,22 @@ class SettingsStore {
         auth: cleanStr(this.data.proxyXhsAuth) ?? cleanStr(process.env.PROXY_XHS_AUTH),
       };
     }
-    return {
-      apiUrl: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_API`]),
-      auth: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_AUTH`]),
-    };
+    const ownApi = cleanStr(process.env[`PROXY_${platform.toUpperCase()}_API`]);
+    if (ownApi) {
+      return {
+        apiUrl: ownApi,
+        auth: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_AUTH`]),
+      };
+    }
+    // 国内其他平台默认共用小红书的动态提取配置（管理台 / PROXY_XHS_API）；
+    // 需要单独计费或单独线路时再配 PROXY_<PLATFORM>_API 覆盖
+    if (platform === 'douyin' || platform === 'kuaishou' || platform === 'bilibili' || platform === 'weibo') {
+      return {
+        apiUrl: cleanStr(this.data.proxyXhsApi) ?? cleanStr(process.env.PROXY_XHS_API),
+        auth: cleanStr(this.data.proxyXhsAuth) ?? cleanStr(process.env.PROXY_XHS_AUTH),
+      };
+    }
+    return { apiUrl: ownApi, auth: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_AUTH`]) };
   }
 
   isMediaProxyEnabled(): boolean {

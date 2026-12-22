@@ -33,12 +33,13 @@ async function fetchViaHttp(input: MatchResult, ctx: FetchCtx): Promise<RawPaylo
   const qs = new URLSearchParams({ aweme_id: input.id, aid: '6383' });
   let res: Response;
   try {
-    res = await fetch(`${DETAIL_URL}?${qs}`, {
+    res = await proxiedFetch(`${DETAIL_URL}?${qs}`, {
       headers: {
         // 唯一必需头；UA/Referer 均可省（实测矩阵见调研文档）
         Origin: OPEN_ORIGIN,
         'User-Agent': UA,
       },
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
   } catch (err) {
@@ -79,11 +80,13 @@ async function fetchViaSigned(input: MatchResult, ctx: FetchCtx, identity: L2Ide
   const { url, headers } = buildL2DetailRequest(input.id, identity);
   let res: Response;
   try {
-    res = await fetch(url, { headers, signal: ctx.signal });
+    res = await proxiedFetch(url, { headers, proxy: ctx.proxyUrl, signal: ctx.signal });
   } catch (err) {
     if (ctx.signal.aborted) throw err;
+    const original =
+      err instanceof AppError && typeof err.detail?.err === 'string' ? err.detail.err : String(err);
     throw new AppError('UPSTREAM_TIMEOUT', '抖音 L2 签名通道网络错误或超时', {
-      err: String(err).slice(0, 120),
+      err: original.slice(0, 120),
     });
   }
   if (res.status === 403) {
@@ -192,6 +195,7 @@ export const douyinAdapter: PlatformAdapter = {
       method: 'HEAD',
       redirect: 'manual',
       headers: { 'User-Agent': UA },
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
     // 响应体必须取消，防连接泄漏

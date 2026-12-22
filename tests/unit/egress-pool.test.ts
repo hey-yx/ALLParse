@@ -15,10 +15,13 @@ import { AppError } from '@/core/errors';
 import { register } from '@/platforms/registry';
 import { instagramAdapter } from '@/platforms/instagram/adapter';
 import { xhsAdapter } from '@/platforms/xhs/adapter';
+import { kuaishouAdapter } from '@/platforms/kuaishou/adapter';
+import { settingsStore } from '@/infra/settings';
 import type { FetchCtx } from '@/types/platform';
 import reelFixture from '../fixtures/instagram/graphql-reel.json';
 
 const xhsVideoHtml = await Bun.file('tests/fixtures/xhs/note-video.html').text();
+const kuaishouShareHtml = await Bun.file('tests/fixtures/kuaishou/share-page.html').text();
 
 /** 出口池：多代理逗号分隔；平台按 IP 限流时冷却当前出口并自动换下一个 */
 
@@ -28,6 +31,7 @@ const C = 'http://proxy-c:3';
 const realFetch = globalThis.fetch;
 register(instagramAdapter);
 register(xhsAdapter);
+register(kuaishouAdapter);
 
 beforeEach(() => {
   delete process.env.PROXY_INSTAGRAM;
@@ -41,6 +45,10 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.PROXY_INSTAGRAM;
   delete process.env.PROXY_XHS_API;
+  delete process.env.PROXY_DOUYIN_API;
+  delete process.env.PROXY_KUAISHOU_API;
+  delete process.env.PROXY_WEIBO_API;
+  delete process.env.PROXY_BILIBILI_API;
   delete process.env.HTTPS_PROXY;
   resetEgressForTests();
 });
@@ -180,6 +188,19 @@ describe('parseUrl 换出口重试', () => {
     expect(resolveProxy('instagram', t + TRANSIENT_COOLDOWN_MS + 1)).toBe(A);
   });
 
+  test('国内四平台共用小红书动态代理配置，PROXY_<PLATFORM>_API 可单独覆盖', () => {
+    process.env.PROXY_XHS_API = 'http://shared.test/get';
+    expect(settingsStore.getDynamicProxyConfig('douyin').apiUrl).toBe('http://shared.test/get');
+    expect(settingsStore.getDynamicProxyConfig('kuaishou').apiUrl).toBe('http://shared.test/get');
+    expect(settingsStore.getDynamicProxyConfig('bilibili').apiUrl).toBe('http://shared.test/get');
+    expect(settingsStore.getDynamicProxyConfig('weibo').apiUrl).toBe('http://shared.test/get');
+    process.env.PROXY_DOUYIN_API = 'http://douyin.test/get';
+    expect(settingsStore.getDynamicProxyConfig('douyin').apiUrl).toBe('http://douyin.test/get');
+    expect(settingsStore.getDynamicProxyConfig('kuaishou').apiUrl).toBe('http://shared.test/get');
+    delete process.env.PROXY_XHS_API;
+    delete process.env.PROXY_DOUYIN_API;
+  });
+
   test('动态代理超时/网络错误 → 失效缓存并拉新 IP 重试成功（XHS）', async () => {
     process.env.PROXY_XHS_API = 'http://dynamic.test/get';
     let apiCalls = 0;
@@ -203,6 +224,33 @@ describe('parseUrl 换出口重试', () => {
         makeCtx(undefined),
       );
       expect(result.platform).toBe('xhs');
+      expect(apiCalls).toBe(2);
+      expect(usedProxies).toEqual(['http://1.1.1.1:8080', 'http://2.2.2.2:8080']);
+    } finally {
+      delete process.env.PROXY_XHS_API;
+    }
+  });
+
+  test('国内其他平台共用动态代理：快手首次 IP 超时 → 换新 IP 成功', async () => {
+    process.env.PROXY_XHS_API = 'http://dynamic.test/get';
+    let apiCalls = 0;
+    const usedProxies: string[] = [];
+    globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit & { proxy?: string }) => {
+      const url = String(req instanceof Request ? req.url : req);
+      if (url === 'http://dynamic.test/get') {
+        apiCalls += 1;
+        return new Response(apiCalls === 1 ? '1.1.1.1:8080' : '2.2.2.2:8080', { status: 200 });
+      }
+      usedProxies.push(init?.proxy ?? '');
+      if (init?.proxy === 'http://1.1.1.1:8080') {
+        throw new DOMException('attempt timeout', 'TimeoutError');
+      }
+      return new Response(kuaishouShareHtml, { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const { result } = await parseUrl('https://www.kuaishou.com/short-video/3xabc', makeCtx(undefined));
+      expect(result.platform).toBe('kuaishou');
       expect(apiCalls).toBe(2);
       expect(usedProxies).toEqual(['http://1.1.1.1:8080', 'http://2.2.2.2:8080']);
     } finally {

@@ -128,12 +128,14 @@ export interface FetchCtx {
     ): Promise<Record<string, string>>;
   };
   /**
-   * 海外平台出站代理（http://host:port）。
-   * 由 app/routes 层从 env 读出注入（resolveProxy：PROXY_<PLATFORM> 覆盖 → HTTPS_PROXY），
-   * 平台包不读 env；平台侧经 src/core/fetch-proxy.ts 的 proxiedFetch 使用；未配置 = 直连。
+   * 出站代理（http://host:port）：静态出口池（PROXY_<PLATFORM> 覆盖 → HTTPS_PROXY，国内平台不吃全局）
+   * 或 parse.service 预取的动态提取 IP（此时 dynamicProxy=true）。
+   * 由 routes / parse 编排层注入，平台包不读 env；平台侧经 proxiedFetch 使用；未配置 = 直连。
    * YouTube 直链绑 IP：解析与 /media 中转必须用同一个值。
    */
   proxyUrl?: string;
+  /** true = proxyUrl 来自动态提取缓存；失败时由 fetchWithEgress 失效缓存并换新 IP */
+  dynamicProxy?: boolean;
   /**
    * Instagram 匿名 GraphQL doc_id（IG 前端发版会轮换，必须配置化）。
    * 由 routes 层从 env IG_GRAPHQL_DOC_ID 读出注入；平台包不读 env；未配置时 IG adapter 给可懂报错。

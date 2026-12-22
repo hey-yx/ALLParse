@@ -57,6 +57,7 @@ export const kuaishouAdapter: PlatformAdapter = {
       method: 'HEAD',
       redirect: 'manual',
       headers: { 'User-Agent': KUAISHOU_UA },
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
     await res.body?.cancel();
@@ -76,6 +77,7 @@ export const kuaishouAdapter: PlatformAdapter = {
         'User-Agent': KUAISHOU_UA,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       },
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
     if (res.status !== 200) {

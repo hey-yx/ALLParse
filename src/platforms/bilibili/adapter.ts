@@ -18,11 +18,15 @@ const BUVID_TTL_MS = 60 * 60 * 1000;
 let cachedBuvid: { cookie: string; expiresAt: number } | null = null;
 let inflightBuvid: Promise<string | null> | null = null;
 
-async function fetchBuvidCookie(headers: Record<string, string>, signal: AbortSignal): Promise<string | null> {
+async function fetchBuvidCookie(
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  proxy?: string,
+): Promise<string | null> {
   if (inflightBuvid) return inflightBuvid;
   inflightBuvid = (async () => {
     try {
-      const res = await proxiedFetch(SPI_URL, { headers, signal });
+      const res = await proxiedFetch(SPI_URL, { headers, proxy, signal });
       if (res.status !== 200) {
         await res.body?.cancel();
         return null;
@@ -94,6 +98,7 @@ export const bilibiliAdapter: PlatformAdapter = {
       method: 'HEAD',
       redirect: 'manual',
       headers: { 'User-Agent': BILIBILI_UA },
+      proxy: ctx.proxyUrl,
       signal: ctx.signal,
     });
     await res.body?.cancel();
@@ -111,7 +116,7 @@ export const bilibiliAdapter: PlatformAdapter = {
 
     // ① view：拿 title/owner/pic/pages[]（多 P 逐 P 出 asset 的数据源）
     const viewQs = new URLSearchParams(isAv && aid ? { aid } : { bvid: input.id });
-    const view = await requestJson(`${VIEW_URL}?${viewQs}`, headers, ctx.signal);
+    const view = await requestJson(`${VIEW_URL}?${viewQs}`, headers, ctx.signal, ctx.proxyUrl);
     const viewData = asRecord(view.data);
     if (!viewData) throw new AppError('CONTENT_NOT_FOUND', 'B站接口未返回视频数据', { bvid: input.id });
     const bvid = typeof viewData.bvid === 'string' ? viewData.bvid : input.id.replace(/^__av_/, '');
@@ -131,6 +136,7 @@ export const bilibiliAdapter: PlatformAdapter = {
           `${PLAY_URL}?${playUrlParams(bvid, String(cid))}`,
           headers,
           ctx.signal,
+          ctx.proxyUrl,
         );
         const playData = asRecord(play.data);
         if (!playData)
@@ -173,6 +179,7 @@ async function requestJson(
   url: string,
   headers: Record<string, string>,
   signal: AbortSignal,
+  proxy?: string,
 ): Promise<{
   code: number;
   message?: string;
@@ -181,15 +188,17 @@ async function requestJson(
   const activeCookie = cachedBuvid && cachedBuvid.expiresAt > Date.now() ? cachedBuvid.cookie : null;
   let res = await proxiedFetch(url, {
     headers: activeCookie ? { ...headers, Cookie: activeCookie } : headers,
+    proxy,
     signal,
   });
   let text = await res.text();
   if (res.status === 412) {
     cachedBuvid = null;
-    const freshCookie = await fetchBuvidCookie(headers, signal);
+    const freshCookie = await fetchBuvidCookie(headers, signal, proxy);
     if (freshCookie) {
       res = await proxiedFetch(url, {
         headers: { ...headers, Cookie: freshCookie },
+        proxy,
         signal,
       });
       text = await res.text();

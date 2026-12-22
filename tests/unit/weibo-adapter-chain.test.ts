@@ -232,7 +232,7 @@ describe('weibo 访客票据', () => {
     const upstream = okChain();
     await weiboAdapter.fetch(input(FID), new URL(`https://video.weibo.com/show?fid=${FID}`), makeCtx());
     const comp = upstream.calls().find((c) => c.kind === 'component')!;
-    const cookie = (comp.init.headers as Record<string, string>).Cookie;
+    const cookie = new Headers(comp.init.headers).get('cookie') ?? '';
     expect(cookie).toContain('SUB=real-sub');
     expect(cookie).not.toContain('stale-sub');
   });

@@ -5,6 +5,7 @@ import {
   TRANSIENT_COOLDOWN_MS,
   hasDynamicProxy,
   invalidateDynamicProxy,
+  resolveDynamicProxy,
   rotateProxy,
 } from '@/infra/proxy';
 import { recordHttpRiskControl, recordHttpSuccess } from '@/infra/channel-policy';
@@ -64,6 +65,20 @@ async function fetchWithEgress(
       if (!ipBlocked && !netOrTimeout) throw normalized;
 
       if (ctx.proxyUrl) {
+        if (ctx.dynamicProxy) {
+          if (dynamicRotations >= MAX_DYNAMIC_ROTATIONS) throw normalized;
+          dynamicRotations += 1;
+          invalidateDynamicProxy(adapter.platform);
+          const next = await resolveDynamicProxy(adapter.platform, ctx.signal);
+          ctx.logger.warn('dynamic egress failed, rotating proxy', {
+            platform: adapter.platform,
+            code: normalized.code,
+            attempt: dynamicRotations,
+          });
+          if (!next) throw normalized;
+          ctx = { ...ctx, proxyUrl: next, dynamicProxy: true };
+          continue;
+        }
         const cooldownMs = ipBlocked ? undefined : TRANSIENT_COOLDOWN_MS;
         const next = rotateProxy(adapter.platform, ctx.proxyUrl, Date.now(), cooldownMs);
         if (!next) throw normalized;
@@ -79,6 +94,11 @@ async function fetchWithEgress(
       if (hasDynamicProxy(adapter.platform) && dynamicRotations < MAX_DYNAMIC_ROTATIONS) {
         dynamicRotations += 1;
         invalidateDynamicProxy(adapter.platform);
+        // xhs adapter 自己取动态 IP；其他平台由编排层取好注入，adapter 只管用 ctx.proxyUrl
+        if (adapter.platform !== 'xhs') {
+          const next = await resolveDynamicProxy(adapter.platform, ctx.signal);
+          if (next) ctx = { ...ctx, proxyUrl: next, dynamicProxy: true };
+        }
         ctx.logger.warn('dynamic egress failed, invalidating and retrying', {
           platform: adapter.platform,
           code: normalized.code,
@@ -147,14 +167,23 @@ export async function parseUrl(rawUrl: string, ctx: FetchCtx): Promise<ParseOutc
     const risk = parseCache.getPlatformRisk(adapter.platform);
     if (!ctx.browser && risk) throw new AppError('RISK_CONTROL', risk.message);
 
-    const { adapter: finalAdapter, input, url: finalUrl } = await dispatch(url, ctx);
+    // 非 xhs 平台（国内四平台共用动态提取配置，或海外单独配了 PROXY_<P>_API）：
+    // 在短链展开和 fetch 之前取好出口，adapter 全程用同一个 ctx.proxyUrl。
+    // xhs 沿用 adapter 内部的动态提取与登录墙重试逻辑，不在这里预取。
+    let runCtx = ctx;
+    if (!runCtx.proxyUrl && adapter.platform !== 'xhs' && hasDynamicProxy(adapter.platform)) {
+      const dynamicProxy = await resolveDynamicProxy(adapter.platform, runCtx.signal);
+      if (dynamicProxy) runCtx = { ...runCtx, proxyUrl: dynamicProxy, dynamicProxy: true };
+    }
+
+    const { adapter: finalAdapter, input, url: finalUrl } = await dispatch(url, runCtx);
     const started = Date.now();
     let payload;
     try {
-      payload = await fetchWithEgress(finalAdapter, input, finalUrl, ctx);
+      payload = await fetchWithEgress(finalAdapter, input, finalUrl, runCtx);
     } catch (err) {
       // 瞬态失败重试 1 次（指数退避）；RISK_CONTROL / CONTENT_* / INVALID_* 一律不重试
-      const retryable = err instanceof AppError && RETRYABLE_CODES.has(err.code) && !ctx.signal.aborted;
+      const retryable = err instanceof AppError && RETRYABLE_CODES.has(err.code) && !runCtx.signal.aborted;
       if (!retryable) {
         // 真打了上游且最终风控：进熔断记账（半开态探针失败重新粘住）+ 平台止血窗口
         if (err instanceof AppError && err.code === 'RISK_CONTROL') {
@@ -163,14 +192,14 @@ export async function parseUrl(rawUrl: string, ctx: FetchCtx): Promise<ParseOutc
         }
         throw err;
       }
-      ctx.logger.warn('transient upstream error, retrying once', {
+      runCtx.logger.warn('transient upstream error, retrying once', {
         platform: finalAdapter.platform,
         code: err.code,
       });
       recordParseRetry(finalAdapter.platform);
-      await backoff(RETRY_BACKOFF_MS[0]!, ctx.signal);
+      await backoff(RETRY_BACKOFF_MS[0]!, runCtx.signal);
       try {
-        payload = await fetchWithEgress(finalAdapter, input, finalUrl, ctx);
+        payload = await fetchWithEgress(finalAdapter, input, finalUrl, runCtx);
       } catch (retryErr) {
         if (retryErr instanceof AppError && retryErr.code === 'RISK_CONTROL') {
           recordHttpRiskControl(finalAdapter.platform);
@@ -186,7 +215,7 @@ export async function parseUrl(rawUrl: string, ctx: FetchCtx): Promise<ParseOutc
     // 短链 key 与展开后的稳定 id 不同：回填一份，长短链共享缓存
     const canonical = cacheKey(parsed.platform, parsed.id, finalUrl.href);
     if (canonical !== key) parseCache.set(canonical, parsed);
-    ctx.logger.info('parse done', {
+    runCtx.logger.info('parse done', {
       platform: parsed.platform,
       id: parsed.id,
       assets: parsed.assets.length,

@@ -258,9 +258,9 @@ export function SettingsPage({
             </label>
 
             <div style={{ marginTop: '8px', paddingTop: '12px', borderTop: '1px solid var(--border-subtle, rgba(128,128,128,0.16))' }}>
-              <strong style={{ fontSize: '14px' }}>国内解析出口代理（小红书等）</strong>
+              <strong style={{ fontSize: '14px' }}>国内解析出口代理（小红书、抖音、快手、B站、微博）</strong>
               <p className="muted" style={{ fontSize: '12px', marginTop: '4px' }}>
-                解决云服务器机房 IP 被小红书登录墙拦截。支持动态提取 API（如快代理 1 分钟私密 IP，单 IP 缓存 45 秒）或固定 HTTP 代理。
+                解决云服务器机房 IP 被国内平台限流或风控。五个平台共用这一组动态提取 API（如快代理 1 分钟私密 IP，单 IP 缓存 45 秒），也可用固定 HTTP 代理；需要给单个平台单独配线路时，用 PROXY_&lt;平台&gt;_API 环境变量覆盖。
               </p>
             </div>
 
