@@ -245,6 +245,24 @@ describe('/media GET：内容头重建与 content-disposition', () => {
     expect(res.status).toBe(302);
     expect(upstreamCalls).toHaveLength(1);
   });
+
+  test('上游 304 → 原样返回 304 空 body，不退化成 500', async () => {
+    stubUpstream(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.close();
+            },
+          }),
+          { status: 304, headers: { etag: '"v1"' } },
+        ),
+    );
+    const res = await app.handle(mediaRequest(signedQuery(MEDIA_HOST, Math.floor(Date.now() / 1000))));
+    expect(res.status).toBe(304);
+    expect(await res.text()).toBe('');
+    expect(res.headers.get('etag')).toBe('"v1"');
+  });
 });
 
 describe('/media HEAD：显式注册，不改写 content-length', () => {

@@ -52,11 +52,21 @@ async function proxyMedia(request: Request, query: Record<string, string>): Prom
     const streamed = await fetchMediaStream(verified.url, request.headers, allowedHosts());
     const cd = contentDisposition(query.title ?? '', streamed.headers.get('content-type') ?? '');
     if (cd) streamed.headers.set('content-disposition', cd);
+    // 304/204/205 无响应体：上游 fetch 给的占位流不能再交给客户端
+    if (streamed.status === 304 || streamed.status === 204 || streamed.status === 205) {
+      return new Response(null, { status: streamed.status, headers: streamed.headers });
+    }
     // 交回 ReadableStream：Bun 背压（research/03 §4.3），不 await arrayBuffer
-    return new Response(streamed.body, {
-      status: streamed.status,
-      headers: streamed.headers,
-    });
+    try {
+      return new Response(streamed.body, {
+        status: streamed.status,
+        headers: streamed.headers,
+      });
+    } catch (err) {
+      throw new AppError('UPSTREAM_ERROR', '上游响应流不可用', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 }
 

@@ -210,3 +210,39 @@ describe('parseUrl 换出口重试', () => {
     }
   });
 });
+
+describe('响应体读取超时归一', () => {
+  const makeCtx = (): FetchCtx => ({
+    signal: AbortSignal.timeout(15_000),
+    channel: 'http',
+    logger: { info() {}, warn() {}, error() {} },
+    instagramDocId: 'doc',
+  });
+
+  test('xhs 页面 body 读取抛裸 TimeoutError → AppError UPSTREAM_TIMEOUT（504），瞬态重试一次', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      const res = new Response(xhsVideoHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+      Object.defineProperty(res, 'text', {
+        value: async () => {
+          throw new DOMException('The operation timed out.', 'TimeoutError');
+        },
+      });
+      return res;
+    }) as unknown as typeof fetch;
+    let caught: unknown;
+    try {
+      await parseUrl(
+        'https://www.xiaohongshu.com/explore/6aa0343c00000000270173b7?xsec_token=tok',
+        makeCtx(),
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AppError);
+    expect((caught as AppError).code).toBe('UPSTREAM_TIMEOUT');
+    expect((caught as AppError).httpStatus).toBe(504);
+    expect(calls).toBe(2);
+  });
+});

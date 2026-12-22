@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
 import { createApp } from '@/bootstrap/app';
 import { metrics } from '@/infra/metrics';
+import { historyStore } from '@/infra/history';
 import { resetChannelPolicyForTests } from '@/infra/channel-policy';
 import { parseCache } from '@/services/cache';
 import { ipRateLimiter } from '@/services/limiter';
@@ -196,5 +197,30 @@ describe('/parse 成功与缓存（上游 mock）', () => {
     expect(text).toContain('parse_total{platform="douyin",code="ok"} 1');
     expect(text).toContain('parse_duration_ms_count{platform="douyin"} 1');
     expect(text).toContain('parse_duration_ms_bucket{platform="douyin",le="+Inf"} 1');
+  });
+});
+
+describe('/parse 上游超时口径', () => {
+  test('响应体读取裸 TimeoutError：响应 504 UPSTREAM_TIMEOUT，历史记录同口径而非 500 INTERNAL', async () => {
+    historyStore.resetForTests(null);
+    globalThis.fetch = (async () => {
+      const res = new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      Object.defineProperty(res, 'text', {
+        value: async () => {
+          throw new DOMException('The operation timed out.', 'TimeoutError');
+        },
+      });
+      return res;
+    }) as unknown as typeof fetch;
+    await expectError(
+      await postParse({ url: 'https://www.xiaohongshu.com/explore/6aa0343c00000000270173b7?xsec_token=tok' }),
+      504,
+      'UPSTREAM_TIMEOUT',
+    );
+    const latest = historyStore.listTasks(1)[0]!;
+    expect(latest.platform).toBe('xhs');
+    expect(latest.state).toBe('error');
+    expect(latest.statusCode).toBe(504);
+    expect(latest.error).toBe('UPSTREAM_TIMEOUT');
   });
 });

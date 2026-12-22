@@ -102,9 +102,14 @@ async function handleParse(
     const elapsed = performance.now() - startedAt;
     const guessed = guessPlatform(rawUrl);
     const platform = guessed ?? 'unknown';
-    const code = error instanceof AppError ? error.code : 'INTERNAL';
-    const status = error instanceof AppError ? error.httpStatus : 500;
-    let finalError = error;
+    // 兜底：仍有裸 TimeoutError/AbortError 漏到这里时按 504 UPSTREAM_TIMEOUT 记账，与 onError 实际响应一致
+    const rawTimeout =
+      !(error instanceof AppError) &&
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError');
+    const code = error instanceof AppError ? error.code : rawTimeout ? 'UPSTREAM_TIMEOUT' : 'INTERNAL';
+    const status = error instanceof AppError ? error.httpStatus : rawTimeout ? 504 : 500;
+    let finalError = rawTimeout ? new AppError('UPSTREAM_TIMEOUT', '上游请求超时') : error;
     if (
       guessed &&
       OVERSEAS_PLATFORMS.has(guessed) &&

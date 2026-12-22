@@ -389,6 +389,9 @@ interface UpstreamResult {
   redirected: boolean;
 }
 
+/** 只有这些状态算重定向；304 Not Modified 是正常条件响应，不能当跳转处理 */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 /** 手动跟随 302：首跳校验白名单，后续跳转校验公网非内网域名（兼容 B 站 PCDN 边缘节点）+ 继承 Referer */
 async function fetchUpstreamWithTarget(
   target: string,
@@ -417,10 +420,10 @@ async function fetchUpstreamWithTarget(
   // googlevideo 直链绑解析出口 IP：拉流与解析走同一代理（resolveProxy 同源取值），跨出口必 403
   const proxy = isIpBoundUrl(u.href) ? resolveProxy('youtube') : undefined;
   const res = await proxiedFetch(u, { method, headers, redirect: 'manual', proxy, signal });
-  if (res.status >= 300 && res.status < 400) {
+  if (REDIRECT_STATUSES.has(res.status)) {
     const loc = res.headers.get('location');
-    await res.body?.cancel(); // 302 必须取消 body，防连接泄漏
     if (!loc) return { response: res, finalUrl: u.href, inheritedReferer, redirected: depth > 0 };
+    await res.body?.cancel(); // 302 必须取消 body，防连接泄漏；只有真要跟跳时才取消，返回给调用方的 body 不能被扰动
     const nextReferer = headers.get('referer') ?? inheritedReferer;
     return fetchUpstreamWithTarget(
       new URL(loc, u).href,

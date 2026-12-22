@@ -27,12 +27,12 @@ const RETRY_BACKOFF_MS = [500, 1000];
 /** 单次解析里动态提取代理最多轮换次数（避免把整段预算耗在抽盲盒上） */
 const MAX_DYNAMIC_ROTATIONS = 2;
 
-function isInnerTimeout(err: unknown, outerSignal: AbortSignal): boolean {
-  return (
-    !outerSignal.aborted &&
-    err instanceof Error &&
-    (err.name === 'TimeoutError' || err.name === 'AbortError')
-  );
+/** 内层超时/取消（attemptSignal 超时、body 读取超时等）统一归一成 UPSTREAM_TIMEOUT，对外响应与历史记录口径一致 */
+function normalizeFetchError(err: unknown): unknown {
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return new AppError('UPSTREAM_TIMEOUT', '上游请求超时', { err: String(err).slice(0, 120) });
+  }
+  return err;
 }
 
 /**
@@ -53,21 +53,23 @@ async function fetchWithEgress(
     try {
       return await adapter.fetch(input, url, ctx);
     } catch (err) {
+      const normalized = normalizeFetchError(err);
       if (ctx.signal.aborted) throw err;
       const ipBlocked =
-        err instanceof AppError && (err.code === 'RATE_LIMITED' || err.code === 'RISK_CONTROL');
+        normalized instanceof AppError &&
+        (normalized.code === 'RATE_LIMITED' || normalized.code === 'RISK_CONTROL');
       const netOrTimeout =
-        (err instanceof AppError && (err.code === 'UPSTREAM_TIMEOUT' || err.code === 'UPSTREAM_ERROR')) ||
-        isInnerTimeout(err, ctx.signal);
-      if (!ipBlocked && !netOrTimeout) throw err;
+        normalized instanceof AppError &&
+        (normalized.code === 'UPSTREAM_TIMEOUT' || normalized.code === 'UPSTREAM_ERROR');
+      if (!ipBlocked && !netOrTimeout) throw normalized;
 
       if (ctx.proxyUrl) {
         const cooldownMs = ipBlocked ? undefined : TRANSIENT_COOLDOWN_MS;
         const next = rotateProxy(adapter.platform, ctx.proxyUrl, Date.now(), cooldownMs);
-        if (!next) throw err;
+        if (!next) throw normalized;
         ctx.logger.warn('egress failed, rotating proxy', {
           platform: adapter.platform,
-          code: err instanceof AppError ? err.code : 'TIMEOUT',
+          code: normalized.code,
           reason: ipBlocked ? 'blocked' : 'timeout_or_error',
         });
         ctx = { ...ctx, proxyUrl: next };
@@ -79,13 +81,13 @@ async function fetchWithEgress(
         invalidateDynamicProxy(adapter.platform);
         ctx.logger.warn('dynamic egress failed, invalidating and retrying', {
           platform: adapter.platform,
-          code: err instanceof AppError ? err.code : 'TIMEOUT',
+          code: normalized.code,
           attempt: dynamicRotations,
         });
         continue;
       }
 
-      throw err;
+      throw normalized;
     }
   }
 }

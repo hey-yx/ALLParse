@@ -163,6 +163,51 @@ describe('手动跟 302', () => {
     }
   });
 
+  test('302 无 Location：不取消 body，原样交回未扰动响应', async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response('redirect-body', { status: 302 })) as unknown as typeof fetch;
+    try {
+      const res = await fetchUpstream(
+        'https://www.douyin.com/aweme/v1/play/?video_id=x',
+        new Headers(),
+        'GET',
+        ['douyin.com'],
+      );
+      expect(res.status).toBe(302);
+      // 旧实现先 cancel body 再返回，包 Response 会抛 ReadableStream has already been used
+      const wrapped = new Response(res.body, { status: 302 });
+      expect(await wrapped.text()).toBe('redirect-body');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test('304 Not Modified：不当跳转、不取消 body（条件请求回源 304 不再抛流已使用）', async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.close();
+        },
+      });
+      return new Response(stream, { status: 304, headers: { etag: '"v1"' } });
+    }) as unknown as typeof fetch;
+    try {
+      const res = await fetchUpstream(
+        'https://www.douyin.com/aweme/v1/play/?video_id=x',
+        new Headers(),
+        'GET',
+        ['douyin.com'],
+      );
+      expect(res.status).toBe(304);
+      expect(res.headers.get('etag')).toBe('"v1"');
+      expect(() => new Response(res.body, { status: 304 })).not.toThrow();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   test('白名单按 `.` 边界匹配', () => {
     expect(() => assertSafeHost('https://evil-douyin.com/x', ['douyin.com'])).toThrow(/允许列表/);
     expect(assertSafeHost('https://www.douyin.com/x', ['douyin.com']).hostname).toBe('www.douyin.com');
