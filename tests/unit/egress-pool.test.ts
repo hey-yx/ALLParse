@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   TRANSIENT_COOLDOWN_MS,
   proxyPool,
+  resolveDynamicProxy,
   resetEgressForTests,
   resolveProxy,
   rotateProxy,
@@ -229,6 +230,21 @@ describe('parseUrl 换出口重试', () => {
     } finally {
       delete process.env.PROXY_XHS_API;
     }
+  });
+
+  test('共用配置的平台共用同一个动态提取 IP（只调一次提取 API）', async () => {
+    process.env.PROXY_XHS_API = 'http://shared-dynamic.test/get';
+    let apiCalls = 0;
+    globalThis.fetch = (async (_req: RequestInfo | URL, _init?: RequestInit & { proxy?: string }) => {
+      apiCalls += 1;
+      return new Response('1.1.1.1:8080', { status: 200 });
+    }) as typeof fetch;
+
+    const douyinProxy = await resolveDynamicProxy('douyin');
+    const kuaishouProxy = await resolveDynamicProxy('kuaishou');
+    expect(douyinProxy).toBe('http://1.1.1.1:8080');
+    expect(kuaishouProxy).toBe(douyinProxy);
+    expect(apiCalls).toBe(1);
   });
 
   test('国内其他平台共用动态代理：快手首次 IP 超时 → 换新 IP 成功', async () => {

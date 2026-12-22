@@ -59,22 +59,31 @@ export function resetEgressForTests(): void {
 
 /** 动态提取代理缓存（如快代理 1 分钟私密 IP）：缓存 45s 避免超出 60s 有效期，并发请求共享同一 IP */
 const DYNAMIC_TTL_MS = 45_000;
-const dynamicCache = new Map<Platform, { proxy: string; expiresAt: number }>();
-const dynamicInflight = new Map<Platform, Promise<string | undefined>>();
+/** 按提取接口配置共享缓存：共用同一组配置的国内平台拿到同一个 IP，避免并发提取触发频控或互相覆盖 */
+const dynamicCache = new Map<string, { proxy: string; expiresAt: number }>();
+const dynamicInflight = new Map<string, Promise<string | undefined>>();
+
+function dynamicConfigKey(platform: Platform): string | undefined {
+  const { apiUrl, auth } = settingsStore.getDynamicProxyConfig(platform);
+  if (!apiUrl) return undefined;
+  return `${apiUrl}|${auth ?? ''}`;
+}
 
 export function invalidateDynamicProxy(platform: Platform): void {
-  dynamicCache.delete(platform);
+  const key = dynamicConfigKey(platform);
+  if (key) dynamicCache.delete(key);
 }
 
 export async function resolveDynamicProxy(platform: Platform, signal?: AbortSignal): Promise<string | undefined> {
-  const cached = dynamicCache.get(platform);
+  const { apiUrl, auth } = settingsStore.getDynamicProxyConfig(platform);
+  if (!apiUrl) return undefined;
+  const key = `${apiUrl}|${auth ?? ''}`;
+  const cached = dynamicCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.proxy;
   }
-  const { apiUrl, auth } = settingsStore.getDynamicProxyConfig(platform);
-  if (!apiUrl) return undefined;
 
-  const existing = dynamicInflight.get(platform);
+  const existing = dynamicInflight.get(key);
   if (existing) return existing;
 
   const task = (async () => {
@@ -84,15 +93,15 @@ export async function resolveDynamicProxy(platform: Platform, signal?: AbortSign
       const raw = (await res.text()).trim().split(/[\r\n,]+/)[0]?.trim() ?? '';
       if (!/^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}$/.test(raw)) return undefined;
       const proxy = auth ? `http://${auth}@${raw}` : `http://${raw}`;
-      dynamicCache.set(platform, { proxy, expiresAt: Date.now() + DYNAMIC_TTL_MS });
+      dynamicCache.set(key, { proxy, expiresAt: Date.now() + DYNAMIC_TTL_MS });
       return proxy;
     } catch {
       return undefined;
     } finally {
-      dynamicInflight.delete(platform);
+      dynamicInflight.delete(key);
     }
   })();
 
-  dynamicInflight.set(platform, task);
+  dynamicInflight.set(key, task);
   return task;
 }
