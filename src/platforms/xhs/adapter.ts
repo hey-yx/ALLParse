@@ -42,10 +42,11 @@ export function setXhsClientForTests(next: XhsFetchClient): void {
   client = next;
 }
 
-/** 302 Location 分类：IP 风控 / token 失效之外的落点一律按登录墙处理 */
-function classifyRedirect(location: string): 'loginwall' | 'ip-risk' | 'token-invalid' {
+/** 302 Location 分类：IP 风控 / token 失效 / 笔记 404 之外的落点一律按登录墙处理 */
+function classifyRedirect(location: string): 'loginwall' | 'ip-risk' | 'token-invalid' | 'not-found' {
   if (location.includes('error_code=300012')) return 'ip-risk';
   if (location.includes('error_code=300031')) return 'token-invalid';
+  if (location.includes('/404?') || location.includes('errorCode=-510')) return 'not-found';
   return 'loginwall';
 }
 
@@ -111,6 +112,12 @@ async function fetchViaHttp(
       if (kind === 'token-invalid') {
         // token 失效/与 noteId 不配对（§2.4）：重试与降级都拿不回 token，如实报错
         throw new AppError('CONTENT_NOT_FOUND', '笔记链接无效或已过期（xsec_token 失效）', {
+          noteId: input.id || undefined,
+        });
+      }
+      if (kind === 'not-found') {
+        // 笔记不存在或已删除（/404?errorCode=-510）：换代理重试与降级均无意义，直接报错
+        throw new AppError('CONTENT_NOT_FOUND', '笔记不存在或已被删除', {
           noteId: input.id || undefined,
         });
       }

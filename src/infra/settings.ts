@@ -216,9 +216,10 @@ class SettingsStore {
         auth: cleanStr(process.env[`PROXY_${platform.toUpperCase()}_AUTH`]),
       };
     }
-    // 国内其他平台默认共用小红书的动态提取配置（管理台 / PROXY_XHS_API）；
+    // 国内其他平台（快手/B站/微博）默认共用小红书的动态提取配置（管理台 / PROXY_XHS_API）；
+    // 抖音阿里云直连仅 ~0.4s 且无风控，不默认继承，避免被慢代理拖成 11s+；
     // 需要单独计费或单独线路时再配 PROXY_<PLATFORM>_API 覆盖
-    if (platform === 'douyin' || platform === 'kuaishou' || platform === 'bilibili' || platform === 'weibo') {
+    if (platform === 'kuaishou' || platform === 'bilibili' || platform === 'weibo') {
       return {
         apiUrl: cleanStr(this.data.proxyXhsApi) ?? cleanStr(process.env.PROXY_XHS_API),
         auth: cleanStr(this.data.proxyXhsAuth) ?? cleanStr(process.env.PROXY_XHS_AUTH),

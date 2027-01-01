@@ -70,7 +70,12 @@ const CHANNEL_PROBES: ChannelProbeSpec[] = [
   { id: 'channel-kuaishou', platform: 'kuaishou', name: '快手解析', url: 'https://www.kuaishou.com/f/X-1XTGgzHPk1Y1jU' },
   { id: 'channel-bilibili', platform: 'bilibili', name: 'B站解析', url: 'https://www.bilibili.com/video/BV1CSnF6hEom/' },
   { id: 'channel-weibo', platform: 'weibo', name: '微博解析', url: 'https://m.weibo.cn/status/5339931342014513' },
-  { id: 'channel-xhs', platform: 'xhs', name: '小红书解析', url: 'https://xhslink.com/o/2zZQozSNgqF' },
+  {
+    id: 'channel-xhs',
+    platform: 'xhs',
+    name: '小红书解析',
+    url: 'https://www.xiaohongshu.com/discovery/item/6a4cd93a000000001101f6b7?source=webshare&xhsshare=pc_web&xsec_token=AB3S__iPGIOwfirzYd2cbeUvruYR0oLBAkZxeoxu86IIE=&xsec_source=pc_share',
+  },
   { id: 'channel-twitter', platform: 'twitter', name: 'X/Twitter 解析', url: 'https://x.com/JeffLadish/status/2104732943457599638' },
   { id: 'channel-youtube', platform: 'youtube', name: 'YouTube 解析', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
   { id: 'channel-tiktok', platform: 'tiktok', name: 'TikTok 解析', url: 'https://www.tiktok.com/@nasa/video/7665075736742530317' },

@@ -28,6 +28,20 @@ const RETRY_BACKOFF_MS = [500, 1000];
 /** 单次解析里动态提取代理最多轮换次数（避免把整段预算耗在抽盲盒上） */
 const MAX_DYNAMIC_ROTATIONS = 2;
 
+/** 动态代理慢节点淘汰阈值（毫秒）：成功但过慢的 IP 立即失效缓存，避免继续拖慢后续请求 */
+export const SLOW_DYNAMIC_EGRESS_MS = 4_000;
+
+/** 动态代理单次尝试超时（毫秒）：与 xhs 一致，避免单个卡死节点吃满外层 15s 预算 */
+const DYNAMIC_ATTEMPT_TIMEOUT_MS = 5_000;
+
+function withDynamicTimeout(ctx: FetchCtx): FetchCtx {
+  if (!ctx.dynamicProxy) return ctx;
+  return {
+    ...ctx,
+    signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(DYNAMIC_ATTEMPT_TIMEOUT_MS)]),
+  };
+}
+
 /** 内层超时/取消（attemptSignal 超时、body 读取超时等）统一归一成 UPSTREAM_TIMEOUT，对外响应与历史记录口径一致 */
 function normalizeFetchError(err: unknown): unknown {
   if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
@@ -52,7 +66,7 @@ async function fetchWithEgress(
   let dynamicRotations = 0;
   for (;;) {
     try {
-      return await adapter.fetch(input, url, ctx);
+      return await adapter.fetch(input, url, withDynamicTimeout(ctx));
     } catch (err) {
       const normalized = normalizeFetchError(err);
       if (ctx.signal.aborted) throw err;
@@ -176,7 +190,29 @@ export async function parseUrl(rawUrl: string, ctx: FetchCtx): Promise<ParseOutc
       if (dynamicProxy) runCtx = { ...runCtx, proxyUrl: dynamicProxy, dynamicProxy: true };
     }
 
-    const { adapter: finalAdapter, input, url: finalUrl } = await dispatch(url, runCtx);
+    const dispatchStarted = Date.now();
+    let dispatched: Awaited<ReturnType<typeof dispatch>>;
+    try {
+      dispatched = await dispatch(url, withDynamicTimeout(runCtx));
+    } catch (err) {
+      const normalized = normalizeFetchError(err);
+      const netOrTimeout =
+        normalized instanceof AppError &&
+        (normalized.code === 'UPSTREAM_TIMEOUT' || normalized.code === 'UPSTREAM_ERROR');
+      if (!netOrTimeout || ctx.signal.aborted || !runCtx.dynamicProxy) {
+        throw normalized;
+      }
+      invalidateDynamicProxy(adapter.platform);
+      const next = await resolveDynamicProxy(adapter.platform, runCtx.signal);
+      runCtx.logger.warn('dynamic egress failed during dispatch, rotating proxy', {
+        platform: adapter.platform,
+        code: normalized.code,
+      });
+      if (!next) throw normalized;
+      runCtx = { ...runCtx, proxyUrl: next, dynamicProxy: true };
+      dispatched = await dispatch(url, withDynamicTimeout(runCtx));
+    }
+    const { adapter: finalAdapter, input, url: finalUrl } = dispatched;
     const started = Date.now();
     let payload;
     try {
@@ -211,6 +247,16 @@ export async function parseUrl(rawUrl: string, ctx: FetchCtx): Promise<ParseOutc
     // 上游成功：只有 HTTP 主通道成功才清熔断计数（半开态探针试探成功 = 回到纯 HTTP）；
     // 浏览器兜底成功不清——L1 仍然是被风控状态，不能误清粘性
     if (payload.channel === 'http') recordHttpSuccess(finalAdapter.platform);
+    const totalMs = Date.now() - dispatchStarted;
+    // 动态代理慢节点淘汰：成功但整段（短链展开 + fetch）过慢的 IP 不再留在 45s 缓存里
+    if (runCtx.dynamicProxy && payload.channel !== 'browser' && totalMs >= SLOW_DYNAMIC_EGRESS_MS) {
+      invalidateDynamicProxy(finalAdapter.platform);
+      runCtx.logger.warn('dynamic egress slow, invalidating cache', {
+        platform: finalAdapter.platform,
+        ms: totalMs,
+        thresholdMs: SLOW_DYNAMIC_EGRESS_MS,
+      });
+    }
     const parsed = finalAdapter.parse(payload, input);
     // 短链 key 与展开后的稳定 id 不同：回填一份，长短链共享缓存
     const canonical = cacheKey(parsed.platform, parsed.id, finalUrl.href);

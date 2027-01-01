@@ -102,6 +102,32 @@ describe('xhs HTTP 主通道（注入假 client）', () => {
     expect(upstream.calls()).toBe(2);
   });
 
+  test('302 跳转 /404?errorCode=-510：直接判定 CONTENT_NOT_FOUND，不重试不降级', async () => {
+    const upstream = stubHttp(
+      () =>
+        new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              'https://www.xiaohongshu.com/404?source=note&noteId=6b1d4518000000001003c552&errorCode=-510',
+          },
+        }),
+    );
+    const ctx = makeCtx(true);
+    try {
+      await xhsAdapter.fetch(
+        input('6b1d4518000000001003c552'),
+        new URL('https://www.xiaohongshu.com/discovery/item/6b1d4518000000001003c552'),
+        ctx,
+      );
+      expect.unreachable();
+    } catch (e) {
+      expect((e as AppError).code).toBe('CONTENT_NOT_FOUND');
+    }
+    expect(upstream.calls()).toBe(1);
+    expect(ctx.docCalls()).toBe(0);
+  });
+
   test('登录墙第 1 次 + 第 2 次 200：重试成功，不降级', async () => {
     const upstream = stubHttp((call) =>
       call === 1 ? loginwallRes() : new Response(videoHtml, { status: 200 }),

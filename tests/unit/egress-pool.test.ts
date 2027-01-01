@@ -17,6 +17,7 @@ import { register } from '@/platforms/registry';
 import { instagramAdapter } from '@/platforms/instagram/adapter';
 import { xhsAdapter } from '@/platforms/xhs/adapter';
 import { kuaishouAdapter } from '@/platforms/kuaishou/adapter';
+import { douyinAdapter } from '@/platforms/douyin/adapter';
 import { settingsStore } from '@/infra/settings';
 import type { FetchCtx } from '@/types/platform';
 import reelFixture from '../fixtures/instagram/graphql-reel.json';
@@ -33,6 +34,7 @@ const realFetch = globalThis.fetch;
 register(instagramAdapter);
 register(xhsAdapter);
 register(kuaishouAdapter);
+register(douyinAdapter);
 
 beforeEach(() => {
   delete process.env.PROXY_INSTAGRAM;
@@ -189,9 +191,9 @@ describe('parseUrl 换出口重试', () => {
     expect(resolveProxy('instagram', t + TRANSIENT_COOLDOWN_MS + 1)).toBe(A);
   });
 
-  test('国内四平台共用小红书动态代理配置，PROXY_<PLATFORM>_API 可单独覆盖', () => {
+  test('国内三平台（快手/B站/微博）共用小红书动态代理配置，抖音默认直连，PROXY_<PLATFORM>_API 可单独覆盖', () => {
     process.env.PROXY_XHS_API = 'http://shared.test/get';
-    expect(settingsStore.getDynamicProxyConfig('douyin').apiUrl).toBe('http://shared.test/get');
+    expect(settingsStore.getDynamicProxyConfig('douyin').apiUrl).toBeUndefined();
     expect(settingsStore.getDynamicProxyConfig('kuaishou').apiUrl).toBe('http://shared.test/get');
     expect(settingsStore.getDynamicProxyConfig('bilibili').apiUrl).toBe('http://shared.test/get');
     expect(settingsStore.getDynamicProxyConfig('weibo').apiUrl).toBe('http://shared.test/get');
@@ -240,10 +242,10 @@ describe('parseUrl 换出口重试', () => {
       return new Response('1.1.1.1:8080', { status: 200 });
     }) as typeof fetch;
 
-    const douyinProxy = await resolveDynamicProxy('douyin');
+    const weiboProxy = await resolveDynamicProxy('weibo');
     const kuaishouProxy = await resolveDynamicProxy('kuaishou');
-    expect(douyinProxy).toBe('http://1.1.1.1:8080');
-    expect(kuaishouProxy).toBe(douyinProxy);
+    expect(weiboProxy).toBe('http://1.1.1.1:8080');
+    expect(kuaishouProxy).toBe(weiboProxy);
     expect(apiCalls).toBe(1);
   });
 
@@ -270,6 +272,84 @@ describe('parseUrl 换出口重试', () => {
       expect(apiCalls).toBe(2);
       expect(usedProxies).toEqual(['http://1.1.1.1:8080', 'http://2.2.2.2:8080']);
     } finally {
+      delete process.env.PROXY_XHS_API;
+    }
+  });
+
+  test('短链展开（dispatch）动态代理超时 → 失效缓存并换新 IP 重试成功（Douyin 显式配代理）', async () => {
+    process.env.PROXY_DOUYIN_API = 'http://dynamic.test/get';
+    let apiCalls = 0;
+    const usedProxies: string[] = [];
+    globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit & { proxy?: string }) => {
+      const url = String(req instanceof Request ? req.url : req);
+      if (url === 'http://dynamic.test/get') {
+        apiCalls += 1;
+        return new Response(apiCalls === 1 ? '1.1.1.1:8080' : '2.2.2.2:8080', { status: 200 });
+      }
+      usedProxies.push(init?.proxy ?? '');
+      if (url.includes('v.douyin.com')) {
+        if (init?.proxy === 'http://1.1.1.1:8080') {
+          throw new DOMException('head timeout', 'TimeoutError');
+        }
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://www.douyin.com/video/7595155770292243738' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          aweme_detail: {
+            aweme_id: '7595155770292243738',
+            desc: 'test',
+            author: { nickname: 'author' },
+            video: { play_addr: { url_list: ['https://example.com/v.mp4'], uri: 'vid123' } },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const { result } = await parseUrl('https://v.douyin.com/TestSlow/', makeCtx(undefined));
+      expect(result.platform).toBe('douyin');
+      expect(apiCalls).toBe(2);
+      expect(usedProxies).toEqual([
+        'http://1.1.1.1:8080',
+        'http://2.2.2.2:8080',
+        'http://2.2.2.2:8080',
+      ]);
+    } finally {
+      delete process.env.PROXY_DOUYIN_API;
+    }
+  });
+
+  test('动态代理成功但耗时超过阈值 → 自动失效缓存，下次请求换新 IP', async () => {
+    process.env.PROXY_XHS_API = 'http://dynamic.test/get';
+    let apiCalls = 0;
+    let fakeNow = 10_000_000;
+    const origDateNow = Date.now;
+    Date.now = () => fakeNow;
+    const usedProxies: string[] = [];
+    globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit & { proxy?: string }) => {
+      const url = String(req instanceof Request ? req.url : req);
+      if (url === 'http://dynamic.test/get') {
+        apiCalls += 1;
+        return new Response(apiCalls === 1 ? '1.1.1.1:8080' : '2.2.2.2:8080', { status: 200 });
+      }
+      usedProxies.push(init?.proxy ?? '');
+      if (init?.proxy === 'http://1.1.1.1:8080') {
+        fakeNow += 5_500;
+      }
+      return new Response(kuaishouShareHtml, { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      await parseUrl('https://www.kuaishou.com/short-video/3xslow1', makeCtx(undefined));
+      await parseUrl('https://www.kuaishou.com/short-video/3xslow2', makeCtx(undefined));
+      expect(apiCalls).toBe(2);
+      expect(usedProxies).toEqual(['http://1.1.1.1:8080', 'http://2.2.2.2:8080']);
+    } finally {
+      Date.now = origDateNow;
       delete process.env.PROXY_XHS_API;
     }
   });
