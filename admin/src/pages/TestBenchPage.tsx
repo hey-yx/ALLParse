@@ -56,7 +56,7 @@ const ERROR_HINTS: Record<string, string> = {
   UPSTREAM_ERROR: '上游返回异常，服务端已记录。',
   UPSTREAM_CHANGED: '上游页面结构变了，解析器需要更新。',
   UPSTREAM_TIMEOUT: '上游超时。冷门或长视频更容易出现。',
-  RATE_LIMITED: '同一 IP 每分钟最多 30 次，等一分钟再试。',
+  RATE_LIMITED: '已触发解析频率限制（分钟/小时/周配额），请稍后再试。',
   INTERNAL: '服务端未预期错误，查后端日志。',
 };
 

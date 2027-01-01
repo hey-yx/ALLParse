@@ -216,6 +216,7 @@ export interface Bucket {
   label: string;
   cached: number;
   live: number;
+  error?: number;
 }
 
 export interface PlatformMetricRow {
@@ -235,6 +236,7 @@ export interface MetricsSnapshot {
     total: number;
     cached: number;
     live: number;
+    error?: number;
     cacheRate: number;
     successRate: number;
     p95: number;

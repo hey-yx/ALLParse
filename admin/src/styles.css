@@ -18,6 +18,7 @@
   --brand-ring: rgba(48, 128, 255, 0.18);
   --on-brand: #ffffff;
   --chart-live: #a9cbff;
+  --chart-error: #fca5a5;
   --success: #00c758;
   --success-text: #0d7a3d;
   --warning: #edb200;
@@ -71,6 +72,7 @@ html.dark {
   --brand-soft: #172740;
   --brand-ring: rgba(77, 149, 255, 0.24);
   --chart-live: #355988;
+  --chart-error: #7f2e34;
   --success-text: #4ade80;
   --warning-text: #f2c14e;
   --danger-text: #ff7b84;
@@ -1210,6 +1212,10 @@ button:active:not(:disabled) {
 
 .swatch--live {
   background: var(--chart-live);
+}
+
+.swatch--error {
+  background: var(--chart-error);
 }
 
 .chart-canvas {

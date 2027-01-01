@@ -58,6 +58,23 @@ const ALL_PLATFORMS: Platform[] = [
 ];
 
 const MAX_RECORDS = 500;
+const HOUR_MS = 3600_000;
+const METRICS_RETENTION_DAYS = 90;
+const METRICS_RETENTION_MS = METRICS_RETENTION_DAYS * 86400_000;
+const MAX_DURATION_SAMPLES_PER_HOUR_PLATFORM = 200;
+
+interface PlatformBucketStat {
+  cached: number;
+  live: number;
+  error: number;
+  durations: number[];
+}
+
+interface HourlyMetricBucket {
+  /** 整点时间戳（毫秒） */
+  hour: number;
+  platforms: Record<string, PlatformBucketStat>;
+}
 
 function isTestEnv(): boolean {
   return process.env.NODE_ENV === 'test';
@@ -67,6 +84,30 @@ function defaultHistoryFile(): string | null {
   if (process.env.HISTORY_FILE) return resolve(process.env.HISTORY_FILE);
   if (isTestEnv()) return null;
   return resolve(process.cwd(), 'data/history.json');
+}
+
+function defaultMetricsFile(historyPath: string | null): string | null {
+  if (process.env.METRICS_HISTORY_FILE) return resolve(process.env.METRICS_HISTORY_FILE);
+  if (!historyPath) return null;
+  if (historyPath.endsWith('history.json')) {
+    return historyPath.replace(/history\.json$/, 'metrics-history.json');
+  }
+  return `${historyPath}.metrics.json`;
+}
+
+function hourStart(ts: number): number {
+  return Math.floor(ts / HOUR_MS) * HOUR_MS;
+}
+
+function pushDurationSample(target: number[], ms: number): void {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  if (target.length < MAX_DURATION_SAMPLES_PER_HOUR_PLATFORM) {
+    target.push(Math.round(ms));
+    return;
+  }
+  // 超出采样上限时按随机替换，避免只保留最早的数据
+  const replaceIdx = Math.floor(Math.random() * target.length);
+  target[replaceIdx] = Math.round(ms);
 }
 
 function formatDuration(ms?: number): string | undefined {
@@ -87,10 +128,17 @@ function formatSize(bytes?: number): string | undefined {
 class HistoryStore {
   private loaded = false;
   private entries: ParseTaskRecord[] = [];
+  private hourlyBuckets = new Map<number, HourlyMetricBucket>();
   private fileOverride: string | null | undefined = undefined;
+  private metricsFileOverride: string | null | undefined = undefined;
 
   private get filePath(): string | null {
     return this.fileOverride !== undefined ? this.fileOverride : defaultHistoryFile();
+  }
+
+  private get metricsFilePath(): string | null {
+    if (this.metricsFileOverride !== undefined) return this.metricsFileOverride;
+    return defaultMetricsFile(this.filePath);
   }
 
   private ensureLoaded(): void {
@@ -99,18 +147,79 @@ class HistoryStore {
     const file = this.filePath;
     if (!file || !existsSync(file)) {
       this.entries = [];
-      return;
-    }
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8'));
-      this.entries = Array.isArray(parsed) ? (parsed as ParseTaskRecord[]) : [];
-    } catch (err) {
-      // 文件损坏：保留原件供排查，再从空历史起步，避免下次 persist 静默覆盖
-      logger.error({ file, err: String(err) }, 'history file unreadable, starting empty');
+    } else {
       try {
-        renameSync(file, `${file}.corrupt-${Date.now()}`);
-      } catch {}
-      this.entries = [];
+        const parsed = JSON.parse(readFileSync(file, 'utf8'));
+        this.entries = Array.isArray(parsed) ? (parsed as ParseTaskRecord[]) : [];
+      } catch (err) {
+        // 文件损坏：保留原件供排查，再从空历史起步，避免下次 persist 静默覆盖
+        logger.error({ file, err: String(err) }, 'history file unreadable, starting empty');
+        try {
+          renameSync(file, `${file}.corrupt-${Date.now()}`);
+        } catch {}
+        this.entries = [];
+      }
+    }
+
+    this.hourlyBuckets.clear();
+    const mFile = this.metricsFilePath;
+    let metricsLoaded = false;
+    if (mFile && existsSync(mFile)) {
+      try {
+        const parsed = JSON.parse(readFileSync(mFile, 'utf8'));
+        if (Array.isArray(parsed)) {
+          for (const raw of parsed as HourlyMetricBucket[]) {
+            if (raw && typeof raw.hour === 'number' && raw.platforms && typeof raw.platforms === 'object') {
+              this.hourlyBuckets.set(raw.hour, raw);
+            }
+          }
+          metricsLoaded = true;
+        }
+      } catch (err) {
+        logger.error({ file: mFile, err: String(err) }, 'metrics history file unreadable, rebuilding from history');
+        try {
+          renameSync(mFile, `${mFile}.corrupt-${Date.now()}`);
+        } catch {}
+      }
+    }
+
+    // 首次升级或指标文件缺失时，从现有 history.json 自动回填，避免老数据丢失
+    if (!metricsLoaded && this.entries.length > 0) {
+      for (const entry of this.entries) {
+        this.addMetric(entry.at, entry.platform, entry.state, entry.ms);
+      }
+      this.pruneMetrics();
+      this.persistMetrics();
+    }
+  }
+
+  private addMetric(at: number, platform: string, state: TaskState, ms: number): void {
+    const h = hourStart(at);
+    let bucket = this.hourlyBuckets.get(h);
+    if (!bucket) {
+      bucket = { hour: h, platforms: {} };
+      this.hourlyBuckets.set(h, bucket);
+    }
+    let stat = bucket.platforms[platform];
+    if (!stat) {
+      stat = { cached: 0, live: 0, error: 0, durations: [] };
+      bucket.platforms[platform] = stat;
+    }
+    if (state === 'cached') {
+      stat.cached += 1;
+      pushDurationSample(stat.durations, ms);
+    } else if (state === 'ok') {
+      stat.live += 1;
+      pushDurationSample(stat.durations, ms);
+    } else {
+      stat.error += 1;
+    }
+  }
+
+  private pruneMetrics(now = Date.now()): void {
+    const cutoff = hourStart(now - METRICS_RETENTION_MS);
+    for (const hour of this.hourlyBuckets.keys()) {
+      if (hour < cutoff) this.hourlyBuckets.delete(hour);
     }
   }
 
@@ -128,10 +237,27 @@ class HistoryStore {
     }
   }
 
+  private persistMetrics(): void {
+    const file = this.metricsFilePath;
+    if (!file) return;
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      const tmp = `${file}.tmp`;
+      const ordered = [...this.hourlyBuckets.values()].sort((a, b) => a.hour - b.hour);
+      writeFileSync(tmp, JSON.stringify(ordered), 'utf8');
+      renameSync(tmp, file);
+    } catch (err) {
+      logger.error({ file, err: String(err) }, 'metrics history persist failed');
+    }
+  }
+
   private push(entry: ParseTaskRecord): void {
     this.entries.unshift(entry);
     if (this.entries.length > MAX_RECORDS) this.entries.length = MAX_RECORDS;
     this.persist();
+    this.addMetric(entry.at, entry.platform, entry.state, entry.ms);
+    this.pruneMetrics(entry.at);
+    this.persistMetrics();
   }
 
   recordSuccess(
@@ -215,12 +341,12 @@ class HistoryStore {
   buildMetrics(range: RangeKey) {
     this.ensureLoaded();
     const now = Date.now();
-    const windowMs = range === '24h' ? 24 * 3600_000 : range === '7d' ? 7 * 86400_000 : 30 * 86400_000;
+    const windowMs = range === '24h' ? 24 * HOUR_MS : range === '7d' ? 7 * 86400_000 : 30 * 86400_000;
     const bucketCount = range === '24h' ? 12 : range === '7d' ? 7 : 10;
     const stepMs = windowMs / bucketCount;
-    const startAt = now - windowMs;
+    const endAt = hourStart(now) + HOUR_MS;
+    const startAt = endAt - windowMs;
 
-    const inRange = this.entries.filter((e) => e.at >= startAt);
     const buckets = Array.from({ length: bucketCount }, (_, i) => {
       const bucketEnd = startAt + (i + 1) * stepMs;
       const d = new Date(bucketEnd);
@@ -228,28 +354,37 @@ class HistoryStore {
         range === '24h'
           ? `${String(d.getHours()).padStart(2, '0')}:00`
           : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-      return { label, cached: 0, live: 0 };
+      return { label, cached: 0, live: 0, error: 0 };
     });
 
     let cachedCount = 0;
     let liveCount = 0;
-    let okCount = 0;
+    let errorCount = 0;
     const durations: number[] = [];
+    const platformTotals = new Map<string, { requests: number; durations: number[] }>();
 
-    for (const item of inRange) {
-      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((item.at - startAt) / stepMs)));
-      if (item.state === 'cached') {
-        buckets[idx]!.cached += 1;
-        cachedCount += 1;
-        okCount += 1;
-        durations.push(item.ms);
-      } else if (item.state === 'ok') {
-        buckets[idx]!.live += 1;
-        liveCount += 1;
-        okCount += 1;
-        durations.push(item.ms);
-      } else {
-        buckets[idx]!.live += 1;
+    for (const [hour, hBucket] of this.hourlyBuckets) {
+      if (hour < startAt || hour >= endAt) continue;
+      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((hour - startAt) / stepMs)));
+      for (const [platform, stat] of Object.entries(hBucket.platforms)) {
+        const cached = stat.cached ?? 0;
+        const live = stat.live ?? 0;
+        const error = stat.error ?? 0;
+        buckets[idx]!.cached += cached;
+        buckets[idx]!.live += live;
+        buckets[idx]!.error += error;
+        cachedCount += cached;
+        liveCount += live;
+        errorCount += error;
+        if (stat.durations?.length) durations.push(...stat.durations);
+
+        let pRow = platformTotals.get(platform);
+        if (!pRow) {
+          pRow = { requests: 0, durations: [] };
+          platformTotals.set(platform, pRow);
+        }
+        pRow.requests += cached + live + error;
+        if (stat.durations?.length) pRow.durations.push(...stat.durations);
       }
     }
 
@@ -258,7 +393,8 @@ class HistoryStore {
       durations.length > 0
         ? durations[Math.min(durations.length - 1, Math.floor(durations.length * 0.95))]!
         : 0;
-    const total = inRange.length;
+    const okCount = cachedCount + liveCount;
+    const total = okCount + errorCount;
     const cacheRate = total > 0 ? cachedCount / total : 0;
     const successRate = total > 0 ? okCount / total : 1;
 
@@ -266,11 +402,9 @@ class HistoryStore {
     const breakers = breakerSnapshot();
 
     const platforms = ALL_PLATFORMS.map((platform) => {
-      const rows = inRange.filter((item) => item.platform === platform);
-      const pDurations = rows
-        .filter((r) => r.state !== 'error')
-        .map((r) => r.ms)
-        .sort((a, b) => a - b);
+      const pRow = platformTotals.get(platform);
+      const requests = pRow?.requests ?? 0;
+      const pDurations = pRow ? [...pRow.durations].sort((a, b) => a - b) : [];
       const pP95 =
         pDurations.length > 0
           ? pDurations[Math.min(pDurations.length - 1, Math.floor(pDurations.length * 0.95))]!
@@ -284,15 +418,19 @@ class HistoryStore {
       return {
         id: platform,
         name: PLATFORM_NAMES[platform] ?? platform,
-        requests: rows.length,
-        share: total > 0 ? rows.length / total : 0,
+        requests,
+        share: total > 0 ? requests / total : 0,
         p95: pP95,
         status,
       };
     });
 
     const hint =
-      range === '24h' ? '每 2 小时一个采样点' : range === '7d' ? '按自然日聚合' : '每 3 天一个采样点';
+      range === '24h'
+        ? '每 2 小时一个采样点（保留 90 天聚合指标）'
+        : range === '7d'
+          ? '按自然日聚合（保留 90 天）'
+          : '每 3 天一个采样点（保留 90 天）';
 
     return {
       range,
@@ -302,6 +440,7 @@ class HistoryStore {
         total,
         cached: cachedCount,
         live: liveCount,
+        error: errorCount,
         cacheRate,
         successRate,
         p95,
@@ -310,10 +449,12 @@ class HistoryStore {
     };
   }
 
-  resetForTests(filePath: string | null = null): void {
+  resetForTests(filePath: string | null = null, metricsFilePath?: string | null): void {
     this.fileOverride = filePath;
+    this.metricsFileOverride = metricsFilePath;
     this.loaded = false;
     this.entries = [];
+    this.hourlyBuckets.clear();
   }
 }
 

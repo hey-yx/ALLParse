@@ -28,7 +28,8 @@ function ChartTooltip({
   if (!active || !payload?.length) return null;
   const bucket = payload[0]?.payload;
   if (!bucket) return null;
-  const total = bucket.cached + bucket.live;
+  const error = bucket.error ?? 0;
+  const total = bucket.cached + bucket.live + error;
   return (
     <div className="chart-tooltip">
       <div className="chart-tooltip__label">{label}</div>
@@ -44,15 +45,19 @@ function ChartTooltip({
         <span>回源解析</span>
         <strong className="mono">{num(bucket.live)}</strong>
       </div>
+      <div className="chart-tooltip__row">
+        <span>失败</span>
+        <strong className="mono">{num(error)}</strong>
+      </div>
     </div>
   );
 }
 
 const EMPTY_METRICS: MetricsSnapshot = {
   range: '24h',
-  hint: '每 2 小时一个采样点',
+  hint: '每 2 小时一个采样点（保留 90 天聚合指标）',
   buckets: [],
-  totals: { total: 0, cached: 0, live: 0, cacheRate: 0, successRate: 1, p95: 0 },
+  totals: { total: 0, cached: 0, live: 0, error: 0, cacheRate: 0, successRate: 1, p95: 0 },
   platforms: [],
 };
 
@@ -128,6 +133,10 @@ export function MetricsPage() {
                 <i className="swatch swatch--live" aria-hidden />
                 回源解析 <strong className="mono">{num(data.totals.live)}</strong>
               </span>
+              <span>
+                <i className="swatch swatch--error" aria-hidden />
+                失败 <strong className="mono">{num(data.totals.error ?? 0)}</strong>
+              </span>
             </div>
             <span className="muted mono">{data.hint}</span>
           </div>
@@ -158,6 +167,13 @@ export function MetricsPage() {
                   name="回源解析"
                   stackId="requests"
                   fill="var(--chart-live)"
+                  isAnimationActive={false}
+                />
+                <Bar
+                  dataKey="error"
+                  name="失败"
+                  stackId="requests"
+                  fill="var(--chart-error)"
                   radius={[3, 3, 0, 0]}
                   isAnimationActive={false}
                 />
