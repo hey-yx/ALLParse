@@ -3,7 +3,7 @@ import { ok } from '@/core/envelope';
 import { parseUrl } from '@/services/parse.service';
 import { browserGateway } from '@/infra/browser';
 import { AppError } from '@/core/errors';
-import { clientIp, ipRateLimiter } from '@/services/limiter';
+import { checkParseRateLimit, clientIp } from '@/services/limiter';
 import { asFetchLogger, reqIdOf, requestLogger } from '@/infra/logger';
 import { observeParseDuration, recordCacheHit, recordParse, recordUpstreamError } from '@/infra/metrics';
 import { historyStore } from '@/infra/history';
@@ -71,18 +71,32 @@ async function handleParse(
   request: Request,
   server?: { requestIP(request: Request): unknown } | null,
 ): Promise<{ success: boolean; data: unknown; cached?: boolean }> {
+  const isInternalProbe = request.headers.get('x-allparse-probe') === '1';
+  const ip = clientIp(request.headers, request, server);
+  if (!isInternalProbe) {
+    // 先限流再鉴权扣次，防止超限请求白白消耗 API Key 额度
+    const rl = checkParseRateLimit(ip);
+    if (!rl.ok) {
+      const label =
+        rl.reason === 'week'
+          ? `本周解析次数已达上限（${rl.limit} 次/周）`
+          : rl.reason === 'hour'
+            ? `本小时解析次数已达上限（${rl.limit} 次/小时）`
+            : `请求过于频繁（限制 ${rl.limit} 次/分钟）`;
+      throw new AppError('RATE_LIMITED', `${label}，请稍后再试`, {
+        ip,
+        reason: rl.reason,
+        limit: rl.limit,
+      });
+    }
+  }
   if (isApiKeyRequired()) {
     apiKeyStore.verifyAndTouch(extractApiKey(request), 'parse:read');
   }
   const rawUrl = extractUrl(rawInput);
   const ctx = httpCtx(request, guessPlatform(rawUrl));
-  const ip = clientIp(request.headers, request, server);
-  if (!ipRateLimiter.take(ip)) {
-    throw new AppError('RATE_LIMITED', '请求过于频繁，请稍后再试', { ip });
-  }
   const startedAt = performance.now();
   const taskId = reqIdOf(request);
-  const isInternalProbe = request.headers.get('x-allparse-probe') === '1';
   try {
     // 缓存/singleflight 在 parseUrl 内部（cache.wrap 包住上游 fetch+parse）
     const { result, cached } = await parseUrl(rawUrl, ctx);

@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { IpRateLimiter, clientIp } from '@/services/limiter';
+import {
+  IpRateLimiter,
+  SlidingWindowQuota,
+  clientIp,
+  effectiveRateLimitConfig,
+} from '@/services/limiter';
 
 /**
  * 令牌桶限流离线用例：take() 的 now 可注入（不 mock Date），
@@ -136,5 +141,57 @@ describe('clientIp 转发头可信代理校验（2026-10-28 修复）', () => {
 
   test('公网对端无转发头：按连接地址计数（与旧行为一致）', () => {
     expect(clientIp(new Headers(), req, peerOf('203.0.113.7'))).toBe('203.0.113.7');
+  });
+});
+
+describe('SlidingWindowQuota 与预览模式三级限流', () => {
+  test('分钟 / 小时 / 周三级滑动窗口：任一层超限拒绝，恢复后放行', () => {
+    const q = new SlidingWindowQuota();
+    const cfg = { perMin: 2, perHour: 3, perWeek: 4 };
+    const t0 = 1_000_000_000;
+    // 第 1、2 次通过（minute=2, hour=2, week=2）
+    expect(q.checkAndTake('1.2.3.4', cfg, t0)).toEqual({ ok: true });
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 1_000)).toEqual({ ok: true });
+    // 第 3 次被分钟级拦截（且不计入小时/周配额）
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 2_000)).toEqual({ ok: false, reason: 'minute', limit: 2 });
+    // 61s 后分钟级恢复，第 3 次成功（hour=3, week=3）
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 61_000)).toEqual({ ok: true });
+    // 再过 61s，分钟级已清零但小时级已满（3/3）
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 122_000)).toEqual({ ok: false, reason: 'hour', limit: 3 });
+    // 1 小时后小时级恢复，第 4 次成功（week=4）
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 3_700_000)).toEqual({ ok: true });
+    // 2 小时后小时级已恢复，但周级已满（4/4）
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 7_400_000)).toEqual({ ok: false, reason: 'week', limit: 4 });
+    // 7 天后周级恢复
+    expect(q.checkAndTake('1.2.3.4', cfg, t0 + 7 * 24 * 3_600_000 + 10_000)).toEqual({ ok: true });
+  });
+
+  test('effectiveRateLimitConfig：PREVIEW_MODE 默认 6/min + 20/hour + 60/week，支持 env 覆盖', () => {
+    const prevPreview = process.env.PREVIEW_MODE;
+    const prevMin = process.env.RATE_LIMIT_PER_MIN;
+    const prevHour = process.env.RATE_LIMIT_PER_HOUR;
+    const prevWeek = process.env.RATE_LIMIT_PER_WEEK;
+    try {
+      delete process.env.RATE_LIMIT_PER_MIN;
+      delete process.env.RATE_LIMIT_PER_HOUR;
+      delete process.env.RATE_LIMIT_PER_WEEK;
+      process.env.PREVIEW_MODE = 'false';
+      expect(effectiveRateLimitConfig()).toEqual({ perMin: 30, perHour: 0, perWeek: 0 });
+      process.env.PREVIEW_MODE = 'true';
+      expect(effectiveRateLimitConfig()).toEqual({ perMin: 6, perHour: 20, perWeek: 60 });
+      process.env.RATE_LIMIT_PER_MIN = '5';
+      process.env.RATE_LIMIT_PER_HOUR = '15';
+      process.env.RATE_LIMIT_PER_WEEK = '40';
+      expect(effectiveRateLimitConfig()).toEqual({ perMin: 5, perHour: 15, perWeek: 40 });
+    } finally {
+      if (prevPreview === undefined) delete process.env.PREVIEW_MODE;
+      else process.env.PREVIEW_MODE = prevPreview;
+      if (prevMin === undefined) delete process.env.RATE_LIMIT_PER_MIN;
+      else process.env.RATE_LIMIT_PER_MIN = prevMin;
+      if (prevHour === undefined) delete process.env.RATE_LIMIT_PER_HOUR;
+      else process.env.RATE_LIMIT_PER_HOUR = prevHour;
+      if (prevWeek === undefined) delete process.env.RATE_LIMIT_PER_WEEK;
+      else process.env.RATE_LIMIT_PER_WEEK = prevWeek;
+    }
   });
 });
