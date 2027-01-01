@@ -165,7 +165,7 @@ describe('API 密钥鉴权与管理端真实接口', () => {
     expect(body.error?.code).toBe('API_KEY_FORBIDDEN');
   });
 
-  test('预览模式自动保留 3 个可复制体验密钥并限制单密钥调用次数', async () => {
+  test('预览模式自动保留 5 个可复制体验密钥并限制单密钥调用次数', async () => {
     process.env.PREVIEW_MODE = 'true';
     process.env.PREVIEW_KEY_MAX_CALLS = '2';
 
@@ -174,7 +174,7 @@ describe('API 密钥鉴权与管理端真实接口', () => {
     const listBody = (await listRes.json()) as {
       data: Array<{ id: string; secret?: string; maxCalls?: number | null; calls: number; status: string }>;
     };
-    expect(listBody.data.length).toBe(3);
+    expect(listBody.data.length).toBe(5);
     const first = listBody.data[0]!;
     const second = listBody.data[1]!;
     expect(first.secret?.startsWith('ak_live_')).toBe(true);

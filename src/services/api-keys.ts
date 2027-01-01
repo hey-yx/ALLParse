@@ -23,8 +23,8 @@ export type PublicApiKey = Omit<ApiKeyRecord, 'secretHash' | 'previewSecret'> & 
   secret?: string;
 };
 
-const PREVIEW_KEY_COUNT = 3;
-const DEFAULT_PREVIEW_KEY_MAX_CALLS = 100;
+const PREVIEW_KEY_COUNT = 5;
+const DEFAULT_PREVIEW_KEY_MAX_CALLS = 200;
 
 function previewKeyMaxCalls(): number {
   const raw = Number(process.env.PREVIEW_KEY_MAX_CALLS);
