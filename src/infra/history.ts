@@ -99,6 +99,23 @@ function hourStart(ts: number): number {
   return Math.floor(ts / HOUR_MS) * HOUR_MS;
 }
 
+const CN_OFFSET_MS = 8 * HOUR_MS;
+
+function formatBucketLabel(ts: number, range: RangeKey): string {
+  // Alpine 精简镜像默认 UTC 且不含 tzdata，固定按东八区偏移格式化，确保图表与北京时间一致
+  const d = new Date(ts + CN_OFFSET_MS);
+  if (range === '24h') {
+    return `${String(d.getUTCHours()).padStart(2, '0')}:00`;
+  }
+  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+function cnDayEnd(ts: number): number {
+  const shifted = ts + CN_OFFSET_MS;
+  const dayStartShifted = Math.floor(shifted / 86400_000) * 86400_000;
+  return dayStartShifted + 86400_000 - CN_OFFSET_MS;
+}
+
 function pushDurationSample(target: number[], ms: number): void {
   if (!Number.isFinite(ms) || ms < 0) return;
   if (target.length < MAX_DURATION_SAMPLES_PER_HOUR_PLATFORM) {
@@ -344,16 +361,12 @@ class HistoryStore {
     const windowMs = range === '24h' ? 24 * HOUR_MS : range === '7d' ? 7 * 86400_000 : 30 * 86400_000;
     const bucketCount = range === '24h' ? 12 : range === '7d' ? 7 : 10;
     const stepMs = windowMs / bucketCount;
-    const endAt = hourStart(now) + HOUR_MS;
+    const endAt = range === '24h' ? hourStart(now) + HOUR_MS : cnDayEnd(now);
     const startAt = endAt - windowMs;
 
     const buckets = Array.from({ length: bucketCount }, (_, i) => {
       const bucketEnd = startAt + (i + 1) * stepMs;
-      const d = new Date(bucketEnd);
-      const label =
-        range === '24h'
-          ? `${String(d.getHours()).padStart(2, '0')}:00`
-          : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+      const label = formatBucketLabel(bucketEnd, range);
       return { label, cached: 0, live: 0, error: 0 };
     });
 

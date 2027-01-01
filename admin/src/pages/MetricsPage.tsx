@@ -149,7 +149,7 @@ export function MetricsPage() {
                   tickLine={false}
                   axisLine={false}
                   tick={{ fill: 'var(--text-muted)', fontSize: 11 }}
-                  interval={range === '24h' ? 1 : 0}
+                  interval={0}
                   dy={6}
                 />
                 <YAxis
